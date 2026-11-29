@@ -86,4 +86,4 @@ def paper_model() -> str:
 # ---- Eva (hermes) ----
 def eva_api_key() -> str | None:
     """Bearer key for the read-only /api/eva/* feed. Unset → those routes return 503."""
-    return os.environ.get("EVA_API_KEY") or None
+    return os.environ.get("TROVE_EVA_API_KEY") or None

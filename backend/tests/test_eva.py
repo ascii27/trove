@@ -145,12 +145,12 @@ def test_deleted_and_unlogged_items_are_skipped_but_cursor_moves(conn):
 # ------------------------------------------------------------------ auth ----
 @pytest.fixture
 def eva_client(client, monkeypatch):
-    monkeypatch.setenv("EVA_API_KEY", KEY)
+    monkeypatch.setenv("TROVE_EVA_API_KEY", KEY)
     return client
 
 
 def test_unset_key_returns_503(client, monkeypatch):
-    monkeypatch.delenv("EVA_API_KEY", raising=False)
+    monkeypatch.delenv("TROVE_EVA_API_KEY", raising=False)
     r = client.get("/api/eva/changes", headers={"Authorization": f"Bearer {KEY}"})
     assert r.status_code == 503
 

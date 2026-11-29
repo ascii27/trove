@@ -561,11 +561,11 @@ def save_paper_settings(body: PaperSettingsBody) -> dict:
 def require_eva_key(authorization: str | None = Header(default=None)) -> None:
     key = config.eva_api_key()
     if not key:
-        raise HTTPException(status_code=503, detail="The eva feed is off: set EVA_API_KEY to turn it on.")
+        raise HTTPException(status_code=503, detail="The eva feed is off: set TROVE_EVA_API_KEY to turn it on.")
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not hmac.compare_digest(token.strip().encode(), key.encode()):
         raise HTTPException(
-            status_code=401, detail="Send Authorization: Bearer <EVA_API_KEY>.",
+            status_code=401, detail="Send Authorization: Bearer <TROVE_EVA_API_KEY>.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
