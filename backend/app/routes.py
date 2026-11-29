@@ -37,6 +37,10 @@ class HighlightBody(BaseModel):
     end: int
 
 
+class LogBody(BaseModel):
+    note: str | None = None
+
+
 class TagBody(BaseModel):
     name: str
 
@@ -91,14 +95,17 @@ def capture(body: CaptureBody) -> dict:
 
 
 @router.get("/items")
-def list_items(view: str = "all", feed_id: int | None = None) -> dict:
+def list_items(view: str = "all", feed_id: int | None = None, feed_ids: str | None = None) -> dict:
+    """`feed_ids` is a comma-separated list ("3,7,12") for a stream of several blogs."""
     if view not in ("all", "unread", "feed"):
         raise HTTPException(status_code=422, detail="view must be 'all', 'unread', or 'feed'")
-    if view == "feed" and feed_id is None:
-        raise HTTPException(status_code=422, detail="feed view requires feed_id")
+    try:
+        ids = [int(x) for x in feed_ids.split(",") if x.strip()] if feed_ids else []
+    except ValueError:
+        raise HTTPException(status_code=422, detail="feed_ids must be comma-separated numbers")
     with db.cursor() as conn:
         return {
-            "items": store.list_items(conn, view, feed_id),
+            "items": store.list_items(conn, view, feed_id, ids),
             "unread_count": store.unread_count(conn),
         }
 
@@ -127,6 +134,28 @@ def save_item(item_id: int) -> dict:
         if not store.promote_to_saved(conn, item_id):
             raise HTTPException(status_code=404, detail="Item not found.")
         return {"item": store.get_item(conn, item_id)}
+
+
+@router.post("/items/{item_id}/log")
+def log_item(item_id: int, body: LogBody | None = None) -> dict:
+    with db.cursor() as conn:
+        if not store.log_item(conn, item_id, body.note if body else None):
+            raise HTTPException(status_code=404, detail="Item not found.")
+        return {"item": store.get_item(conn, item_id)}
+
+
+@router.delete("/items/{item_id}/log")
+def unlog_item(item_id: int) -> dict:
+    with db.cursor() as conn:
+        if not store.unlog_item(conn, item_id):
+            raise HTTPException(status_code=404, detail="Item not found.")
+        return {"item": store.get_item(conn, item_id)}
+
+
+@router.get("/log")
+def reading_log() -> dict:
+    with db.cursor() as conn:
+        return {"items": store.list_log(conn)}
 
 
 @router.post("/items/{item_id}/read")

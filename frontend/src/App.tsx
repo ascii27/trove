@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type LensResponse } from "./api";
 import { Capture } from "./components/Capture";
-import { Nav } from "./components/Nav";
-import { List } from "./components/List";
-import { HighlightsList } from "./components/HighlightsList";
+import { Rows, Chips, SubTabs } from "./components/Rows";
+import { LogView } from "./components/LogView";
+import { ManageSources } from "./components/ManageSources";
+import { SearchPanel } from "./components/SearchPanel";
+import { Sheet } from "./components/Sheet";
+import { BlogFilterBar, BlogPicker } from "./components/BlogPicker";
+import type { SaveChoice } from "./components/SaveButton";
+import { Icon, type IconName } from "./components/icons";import { HighlightsList } from "./components/HighlightsList";
 import { BookmarksList } from "./components/BookmarksList";
 import { Reader } from "./components/Reader";
 import { XStream } from "./components/XStream";
 import { Discover } from "./components/Discover";
 import { Newspaper } from "./components/Newspaper";
+import { ManageAction } from "./components/ConfirmDialog";
 import type { Grouping } from "./xgroup";
 import {
   bookmarkPending,
@@ -25,13 +31,39 @@ import {
   type HighlightArchiveEntry,
   type ItemFull,
   type ItemSummary,
+  type LogEntry,
   type Suggestion,
   type XAccount,
   type XPost,
   type XStatus,
 } from "./types";
 
-type View = "all" | "unread" | "feed" | "collection" | "highlights" | "bookmarks" | "x" | "discover" | "newspaper";
+type View =
+  | "newspaper"
+  | "feed" | "x"
+  | "unread" | "all" | "bookmarks"
+  | "log" | "highlights" | "collections" | "collection";
+export type Tab = "today" | "feeds" | "saved" | "log";
+type SheetKind = "search" | "discover" | "manage-blogs" | "manage-people" | "pick-blogs" | null;
+
+export function tabOf(v: View): Tab {
+  if (v === "newspaper") return "today";
+  if (v === "feed" || v === "x") return "feeds";
+  if (v === "unread" || v === "all" || v === "bookmarks") return "saved";
+  return "log";
+}
+const TAB_HOME: Record<Tab, View> = { today: "newspaper", feeds: "feed", saved: "unread", log: "log" };
+
+// Which blogs the Blogs stream shows; empty means all of them. Remembered per device.
+const BLOGS_KEY = "trove.feeds.blogs";
+function initialBlogs(): number[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(BLOGS_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((n) => Number.isInteger(n)) : [];
+  } catch {
+    return [];
+  }
+}
 
 const GROUPING_KEY = "trove.x.grouping";
 function initialGrouping(): Grouping {
@@ -45,8 +77,20 @@ function initialGrouping(): Grouping {
 }
 
 export default function App() {
-  const [view, setView] = useState<View>("all");
-  const [feedId, setFeedId] = useState<number | null>(null);
+  const [view, setView] = useState<View>("newspaper");
+  const [sheet, setSheet] = useState<SheetKind>(null);
+  // Each tab remembers where you were in it.
+  const lastView = useRef<Record<Tab, View>>({ ...TAB_HOME });
+  const [logEntries, setLogEntries] = useState<LogEntry[]>([]);
+  const [blogIds, setBlogIds] = useState<number[]>(initialBlogs);
+  const blogKey = [...blogIds].sort((a, b) => a - b).join(",");
+  useEffect(() => {
+    try {
+      localStorage.setItem(BLOGS_KEY, JSON.stringify(blogIds));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [blogIds]);
   const [feeds, setFeeds] = useState<Feed[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [collectionId, setCollectionId] = useState<number | null>(null);
@@ -57,8 +101,6 @@ export default function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selected, setSelected] = useState<ItemFull | null>(null);
-  // Mobile drills nav → list → reader; listOpen tracks the first step (desktop ignores it).
-  const [listOpen, setListOpen] = useState(false);
   // Lens: a live "read about X" query that overrides the current view across both lanes.
   const [lensQuery, setLensQuery] = useState("");
   const [lensResults, setLensResults] = useState<LensResponse | null>(null);
@@ -115,6 +157,14 @@ export default function App() {
       setBookmarks((await api.bookmarks()).bookmarks);
     } catch {
       /* ignore */
+    }
+  }, []);
+
+  const loadLog = useCallback(async () => {
+    try {
+      setLogEntries((await api.readingLog()).items);
+    } catch (e) {
+      setError((e as Error).message);
     }
   }, []);
 
@@ -182,22 +232,44 @@ export default function App() {
     }
   }, [showEdition]);
 
+  // "All saved" count in the sidebar — independent of whichever list is open.
+  const [savedTotal, setSavedTotal] = useState(0);
+  const loadSavedTotal = useCallback(async () => {
+    try {
+      setSavedTotal((await api.list("all")).items.length);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  // Which screen `items` belongs to, so a tab never flashes another tab's list.
+  const [itemsKey, setItemsKey] = useState("");
+  const wantedKey = useRef("");
   const loadCurrent = useCallback(
-    async (v: View, fid: number | null, cid: number | null) => {
+    async (v: View, fids: string, cid: number | null) => {
       // Highlights/Bookmarks are their own lanes with dedicated loaders — never
       // hit the item list endpoint for them (it rejects those view names, and
       // polling calls their loaders separately).
-      if (v === "highlights" || v === "bookmarks" || v === "x" || v === "discover" || v === "newspaper") return;
+      if (v === "highlights" || v === "bookmarks" || v === "x" || v === "newspaper" || v === "log" || v === "collections") return;
+      const key = `${v}:${v === "feed" ? fids : ""}:${cid}`;
+      wantedKey.current = key;
       try {
         if (v === "collection" && cid != null) {
           const res = await api.getCollection(cid);
+          if (wantedKey.current !== key) return; // a newer screen asked since
           setItems(res.items);
           setCollectionName(res.collection.name);
         } else {
-          const res = await api.list(v as "all" | "unread" | "feed", fid ?? undefined);
+          const res = await api.list(
+            v as "all" | "unread" | "feed",
+            v === "feed" && fids ? fids.split(",").map(Number) : undefined
+          );
+          if (wantedKey.current !== key) return;
           setItems(res.items);
           setUnreadCount(res.unread_count);
+          if (v === "all") setSavedTotal(res.items.length);
         }
+        setItemsKey(key);
         setLoaded(true);
       } catch (e) {
         setError((e as Error).message);
@@ -207,8 +279,8 @@ export default function App() {
   );
 
   const reloadCurrent = useCallback(
-    () => loadCurrent(view, feedId, collectionId),
-    [loadCurrent, view, feedId, collectionId]
+    () => loadCurrent(view, blogKey, collectionId),
+    [loadCurrent, view, blogKey, collectionId]
   );
 
   // Debounced lens query. Empty query → no lens (show the current view).
@@ -246,14 +318,16 @@ export default function App() {
       loadBookmarks().then(() => setLoaded(true));
     } else if (view === "x") {
       loadXPosts(xAccountId).then(() => setLoaded(true));
-    } else if (view === "discover") {
-      loadDiscover().then(() => setLoaded(true));
+    } else if (view === "log") {
+      loadLog().then(() => setLoaded(true));
+    } else if (view === "collections") {
+      loadCollections().then(() => setLoaded(true));
     } else if (view === "newspaper") {
       loadPaper().then(() => setLoaded(true));
     } else {
-      loadCurrent(view, feedId, collectionId);
+      loadCurrent(view, blogKey, collectionId);
     }
-  }, [view, feedId, collectionId, xAccountId, loadCurrent, loadHighlights, loadBookmarks, loadXPosts, loadDiscover, loadPaper]);
+  }, [view, blogKey, collectionId, xAccountId, loadCurrent, loadHighlights, loadBookmarks, loadXPosts, loadLog, loadCollections, loadPaper]);
 
   // An edition prints in the background; poll until it lands.
   const paperRunning = paper?.running != null;
@@ -343,33 +417,45 @@ export default function App() {
   );
 
   const onSearch = useCallback(() => {
-    // The search bar lives in the item list; leave the X stream to show it.
-    setView((v) => (v === "x" || v === "discover" || v === "newspaper" ? "all" : v));
-    setListOpen(true);
-    setSelectedId(null); // land on the list/search screen, not a lingering reader
+    setSheet("search");
+    setSelectedId(null);
     setSelected(null);
     setLensFocusTick((t) => t + 1);
   }, []);
+
+  const go = useCallback((v: View) => {
+    lastView.current[tabOf(v)] = v;
+    setView(v);
+    setSelectedId(null);
+    setSelected(null);
+    setNotice(null);
+  }, []);
+
+  const onSelectTab = useCallback(
+    (t: Tab) => {
+      setSheet(null);
+      // Tapping the tab you're on returns to its home.
+      go(tabOf(view) === t ? TAB_HOME[t] : lastView.current[t]);
+    },
+    [view, go]
+  );
 
   const onCapture = useCallback(
     async (url: string, kind: "saved" | "bookmark") => {
       setNotice(null);
       const res = await api.capture(url, kind);
       if (kind === "bookmark") {
-        setView("bookmarks");
-        setFeedId(null);
-        setListOpen(true);
+        go("bookmarks");
         await loadBookmarks();
         if (res.duplicate) setNotice("That URL is already saved.");
         return;
       }
-      setView("all");
-      setFeedId(null);
-      await loadCurrent("all", null, null);
+      go("all");
+      await loadCurrent("all", "", null);
       if (res.duplicate) setNotice("You've already saved that — here it is.");
       openItem(res.item.id);
     },
-    [loadCurrent, openItem, loadBookmarks]
+    [loadCurrent, openItem, loadBookmarks, go]
   );
 
   const onAddFeed = useCallback(
@@ -377,8 +463,8 @@ export default function App() {
       const res = await api.addFeed(url);
       await loadFeeds();
       setNotice(res.duplicate ? "You already follow that feed." : `Following ${res.feed.title ?? "the feed"}.`);
-      setView("feed");
-      setFeedId(res.feed.id);
+      // If you're reading a chosen few blogs, the new one joins them.
+      setBlogIds((ids) => (ids.length && !ids.includes(res.feed.id) ? [...ids, res.feed.id] : ids));
     },
     [loadFeeds]
   );
@@ -387,12 +473,9 @@ export default function App() {
     async (id: number) => {
       await api.removeFeed(id);
       await loadFeeds();
-      if (view === "feed" && feedId === id) {
-        setView("all");
-        setFeedId(null);
-      }
+      setBlogIds((ids) => ids.filter((x) => x !== id));
     },
-    [view, feedId, loadFeeds]
+    [loadFeeds]
   );
 
   const onMarkUnread = useCallback(
@@ -402,8 +485,9 @@ export default function App() {
       setUnreadCount(res.unread_count);
       setItems((prev) => prev.map((i) => (i.id === id ? { ...i, read_state: "unread" } : i)));
       loadFeeds();
+      loadLog(); // unread takes it out of your history
     },
-    [loadFeeds]
+    [loadFeeds, loadLog]
   );
 
   const onRetry = useCallback(
@@ -415,15 +499,31 @@ export default function App() {
     [reloadCurrent]
   );
 
+  // The reader's one save: into the library, plus any collections you pick.
   const onSave = useCallback(
-    async (id: number) => {
-      const { item } = await api.save(id);
-      setSelected(item);
-      setNotice("Saved to your library.");
-      await reloadCurrent();
-      loadFeeds();
+    async (id: number, choice: SaveChoice) => {
+      const current = selected?.id === id ? selected : (await api.get(id)).item;
+      const promoting = current.lane !== "saved";
+      if (promoting) await api.save(id);
+      for (const cid of choice.add) await api.addToCollection(cid, id);
+      for (const cid of choice.remove) await api.removeFromCollection(cid, id);
+      if (choice.newCollection) await api.createCollection(choice.newCollection, null, [id]);
+      setSelected((await api.get(id)).item);
+      const names = [
+        ...collections.filter((c) => choice.add.includes(c.id)).map((c) => c.name),
+        ...(choice.newCollection ? [choice.newCollection] : []),
+      ];
+      const into = names.length ? ` and ${names.map((n) => `“${n}”`).join(", ")}` : "";
+      if (promoting) setNotice(`Saved to your library${into}.`);
+      else if (names.length) setNotice(`Added to ${names.map((n) => `“${n}”`).join(", ")}.`);
+      if (choice.add.length || choice.remove.length || choice.newCollection) loadCollections();
+      if (promoting) {
+        await reloadCurrent();
+        loadFeeds();
+        loadSavedTotal();
+      }
     },
-    [reloadCurrent, loadFeeds]
+    [selected, collections, reloadCurrent, loadFeeds, loadSavedTotal, loadCollections]
   );
 
   const onDelete = useCallback(
@@ -434,8 +534,9 @@ export default function App() {
       setSelected((cur) => (cur && cur.id === id ? null : cur));
       await reloadCurrent();
       loadFeeds();
+      loadSavedTotal();
     },
-    [reloadCurrent, loadFeeds]
+    [reloadCurrent, loadFeeds, loadSavedTotal]
   );
 
   const onBack = useCallback(() => {
@@ -443,17 +544,11 @@ export default function App() {
     setSelected(null);
   }, []);
 
-  const onBackToNav = useCallback(() => {
-    setListOpen(false);
-    setSelectedId(null);
-    setSelected(null);
-  }, []);
 
   // --- collections ---
   const onSelectCollection = useCallback((id: number) => {
-    setView("collection");
+    go("collection");
     setCollectionId(id);
-    setListOpen(true);
     setLensQuery("");
   }, []);
 
@@ -464,7 +559,8 @@ export default function App() {
       await loadCollections();
       setLensQuery(""); // exit the lens
       setNotice(`Saved “${res.collection.name}” with ${res.collection.item_count} sources.`);
-      setView("collection");
+      setSheet(null);
+      go("collection");
       setCollectionId(res.collection.id);
     },
     [lensResults, lensQuery, loadCollections]
@@ -475,7 +571,7 @@ export default function App() {
       await api.removeCollection(id);
       await loadCollections();
       if (view === "collection" && collectionId === id) {
-        setView("all");
+        go("collections");
         setCollectionId(null);
       }
     },
@@ -492,25 +588,6 @@ export default function App() {
   );
 
   // Reader "add to collection" popover toggles + create-new.
-  const onToggleCollection = useCallback(
-    async (cid: number, itemId: number, isMember: boolean) => {
-      if (isMember) await api.removeFromCollection(cid, itemId);
-      else await api.addToCollection(cid, itemId);
-      setSelected((await api.get(itemId)).item);
-      loadCollections();
-    },
-    [loadCollections]
-  );
-
-  const onCreateCollectionForItem = useCallback(
-    async (name: string, itemId: number) => {
-      await api.createCollection(name, null, [itemId]);
-      setSelected((await api.get(itemId)).item);
-      loadCollections();
-    },
-    [loadCollections]
-  );
-
   // --- highlights ---
   const onAddHighlight = useCallback(
     async (itemId: number, sel: { quote: string; start: number; end: number }) => {
@@ -532,19 +609,17 @@ export default function App() {
   );
 
   const onSelectHighlights = useCallback(() => {
+    lastView.current[tabOf("highlights")] = "highlights";
     setView("highlights");
-    setFeedId(null);
     setCollectionId(null);
-    setListOpen(true);
     setLensQuery("");
   }, []);
 
   // --- bookmarks ---
   const onSelectBookmarks = useCallback(() => {
+    lastView.current[tabOf("bookmarks")] = "bookmarks";
     setView("bookmarks");
-    setFeedId(null);
     setCollectionId(null);
-    setListOpen(true);
     setLensQuery("");
   }, []);
 
@@ -568,11 +643,10 @@ export default function App() {
 
   // --- X ---
   const onSelectX = useCallback((accountId: number | null) => {
+    lastView.current[tabOf("x")] = "x";
     setView("x");
     setXAccountId(accountId);
-    setFeedId(null);
     setCollectionId(null);
-    setListOpen(true);
     setLensQuery("");
     setSelectedId(null);
     setSelected(null);
@@ -610,15 +684,6 @@ export default function App() {
   );
 
   // --- newspaper ---
-  const onSelectNewspaper = useCallback(() => {
-    setView("newspaper");
-    setFeedId(null);
-    setCollectionId(null);
-    setListOpen(true);
-    setLensQuery("");
-    setSelectedId(null);
-    setSelected(null);
-  }, []);
 
   const onPrintEdition = useCallback(async () => {
     setPaper(await api.printEdition());
@@ -639,15 +704,11 @@ export default function App() {
 
   // --- discover ---
   const onSelectDiscover = useCallback(() => {
-    setView("discover");
-    setFeedId(null);
-    setCollectionId(null);
-    setListOpen(true);
-    setLensQuery("");
+    setSheet("discover");
     setSelectedId(null);
     setSelected(null);
-    setNotice(null);
-  }, []);
+    loadDiscover();
+  }, [loadDiscover]);
 
   const onStartDiscover = useCallback(async (context: string, kinds: DiscoverKinds) => {
     setDiscoverNotice(null);
@@ -746,185 +807,366 @@ export default function App() {
     [loadHighlights]
   );
 
-  // onCapture opens a reader item; make sure the mobile list is "entered" too.
-  useEffect(() => {
-    if (selectedId != null) setListOpen(true);
-  }, [selectedId]);
-
-  // Phones scroll the window, one level (menu / list / reader) at a time, so give
-  // each new screen its own scroll: start at the top, except coming back from the
-  // reader, which returns to where you were in the list.
-  const mobileLevel = selectedId != null ? "reader" : listOpen ? "list" : "nav";
-  const paneKey = `${view}|${feedId}|${collectionId}|${xAccountId}`;
-  const listScrollY = useRef(0);
-  const levelRef = useRef(mobileLevel);
-  const prevScreen = useRef({ pane: paneKey, level: mobileLevel, item: selectedId });
+  // The window scrolls (iOS collapses its bars that way), one screen at a time:
+  // a new screen starts at the top; closing the reader returns you to your place.
+  const level = sheet ? `sheet:${sheet}` : selectedId != null ? "reader" : "main";
+  const paneKey = `${view}|${blogKey}|${collectionId}|${xAccountId}`;
+  const mainScrollY = useRef(0);
+  const levelRef = useRef(level);
+  const prevScreen = useRef({ pane: paneKey, level, item: selectedId });
   useEffect(() => {
     const onScroll = () => {
-      if (levelRef.current === "list") listScrollY.current = window.scrollY;
+      if (levelRef.current === "main") mainScrollY.current = window.scrollY;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
   useLayoutEffect(() => {
     const prev = prevScreen.current;
-    prevScreen.current = { pane: paneKey, level: mobileLevel, item: selectedId };
-    levelRef.current = mobileLevel;
-    const same = prev.pane === paneKey && prev.level === mobileLevel && prev.item === selectedId;
-    if (same || !window.matchMedia?.("(max-width: 820px)").matches) return;
-    const backToList = prev.level === "reader" && mobileLevel === "list" && prev.pane === paneKey;
-    window.scrollTo(0, backToList ? listScrollY.current : 0);
-  }, [paneKey, mobileLevel, selectedId]);
+    prevScreen.current = { pane: paneKey, level, item: selectedId };
+    levelRef.current = level;
+    if (prev.pane === paneKey && prev.level === level && prev.item === selectedId) return;
+    const backToMain = prev.level !== "main" && level === "main" && prev.pane === paneKey;
+    window.scrollTo?.(0, backToMain ? mainScrollY.current : 0);
+  }, [paneKey, level, selectedId]);
 
-  const lensActive = lensQuery.trim() !== "";
-  const wideView = (view === "x" || view === "discover" || view === "newspaper") && !lensActive;
-  const displayItems = lensActive ? lensResults?.items ?? [] : items;
-  const collectionInfo =
-    view === "collection" && collectionId != null
-      ? { id: collectionId, name: collectionName, count: items.length }
-      : null;
+  const tab = tabOf(view);
+  const feedUnread = feeds.reduce((n, f) => n + f.unread_count, 0);
+  const tabs: { key: Tab; label: string; icon: IconName; badge?: number }[] = [
+    { key: "today", label: "Today", icon: "paper" },
+    { key: "feeds", label: "Feeds", icon: "rss", badge: feedUnread + xUnread },
+    { key: "saved", label: "Saved", icon: "bookmark", badge: unreadCount },
+    { key: "log", label: "Log", icon: "log" },
+  ];
+  const TITLES: Record<Tab, string> = { today: "Today", feeds: "Feeds", saved: "Saved", log: "Log" };
+
+  const currentCollection = collections.find((c) => c.id === collectionId);
+  const fresh = itemsKey === `${view}:${view === "feed" ? blogKey : ""}:${collectionId}`;
+
+  let body: React.ReactNode = null;
+  if (tab === "today") {
+    body = (
+      <Newspaper
+        state={paper}
+        edition={edition}
+        loadingEdition={loadingEdition}
+        onSelectEdition={onSelectEdition}
+        onPrint={onPrintEdition}
+        onSaveSchedule={onSavePaperSchedule}
+        onOpenStory={onOpenStory}
+      />
+    );
+  } else if (tab === "feeds") {
+    body = (
+      <>
+        <SubTabs
+          label="Feeds"
+          value={view === "x" ? "x" : "feed"}
+          onChange={(k) => (k === "x" ? onSelectX(xAccountId) : go("feed"))}
+          tabs={[
+            { key: "feed", label: "Blogs", count: feedUnread },
+            ...(xStatus?.configured !== false || xAccounts.length ? [{ key: "x" as const, label: "People", count: xUnread }] : []),
+          ]}
+        />
+        {view === "feed" ? (
+          <>
+            {feeds.length > 0 && (
+              <BlogFilterBar
+                feeds={feeds}
+                selected={blogIds}
+                onOpen={() => setSheet("pick-blogs")}
+                onShowAll={() => setBlogIds([])}
+              />
+            )}
+            <Rows
+              items={fresh ? items : []}
+              loaded={loaded && fresh}
+              selectedId={selectedId}
+              onOpen={openItem}
+              showSource={blogIds.length !== 1}
+              groupBy={(i) => i.published_at ?? i.publish_date ?? i.date_saved}
+              empty={
+                feeds.length === 0 ? (
+                  <>
+                    <p className="empty-title">Follow a few blogs.</p>
+                    <p className="empty-sub">New posts land here, newest first, grouped by day.</p>
+                    <button className="btn btn-primary" onClick={() => setSheet("manage-blogs")}>Add blogs</button>
+                  </>
+                ) : (
+                  <>
+                    <p className="empty-title">Nothing new here.</p>
+                    <p className="empty-sub">New posts appear as your blogs publish.</p>
+                  </>
+                )
+              }
+            />
+          </>
+        ) : (
+          <>
+            {xAccounts.length > 1 && (
+              <Chips
+                label="Filter by person"
+                value={xAccountId}
+                onChange={(id) => onSelectX(id)}
+                options={[
+                  { key: null, label: "Everyone", count: xUnread },
+                  ...xAccounts.map((a) => ({ key: a.id, label: a.name ?? `@${a.handle}`, count: a.unread_count })),
+                ]}
+              />
+            )}
+            <XStream
+              posts={xPosts}
+              account={xAccounts.find((a) => a.id === xAccountId) ?? null}
+              status={xStatus}
+              loaded={loaded}
+              error={error}
+              grouping={xGrouping}
+              onGroupingChange={onGroupingChange}
+              onMark={onMarkX}
+              onAddTag={onAddXTag}
+              onRemoveTag={onRemoveXTag}
+              onSetTheme={onSetXTheme}
+              onAddHighlight={onAddXHighlight}
+              onRemoveHighlight={onRemoveXHighlight}
+              onRefresh={onRefreshX}
+            />
+          </>
+        )}
+      </>
+    );
+  } else if (tab === "saved") {
+    body = (
+      <>
+        <SubTabs
+          label="Saved"
+          value={view as "unread" | "all" | "bookmarks"}
+          onChange={(k) => (k === "bookmarks" ? onSelectBookmarks() : go(k))}
+          tabs={[
+            { key: "unread", label: "To read", count: unreadCount },
+            { key: "all", label: "All", count: savedTotal },
+            { key: "bookmarks", label: "Bookmarks" },
+          ]}
+        />
+        {view === "bookmarks" ? (
+          <BookmarksList
+            bookmarks={bookmarks}
+            loaded={loaded}
+            onDelete={onDeleteBookmark}
+            onAddTag={onAddBookmarkTag}
+            onRemoveTag={onRemoveBookmarkTag}
+          />
+        ) : (
+          <Rows
+            items={fresh ? items : []}
+            loaded={loaded && fresh}
+            selectedId={selectedId}
+            onOpen={openItem}
+            onDelete={onDelete}
+            groupBy={view === "all" ? (i) => i.date_saved : undefined}
+            empty={
+              view === "unread" ? (
+                <>
+                  <p className="empty-title">You're all caught up.</p>
+                  <p className="empty-sub">Pages you save for later wait here until you read them.</p>
+                </>
+              ) : (
+                <>
+                  <p className="empty-title">Nothing saved yet.</p>
+                  <p className="empty-sub">Save a page with “Save a page” above, and read it when you have time.</p>
+                </>
+              )
+            }
+          />
+        )}
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <SubTabs
+          label="Log"
+          value={view === "collection" ? "collections" : (view as "log" | "highlights" | "collections")}
+          onChange={(k) => (k === "highlights" ? onSelectHighlights() : go(k))}
+          tabs={[
+            { key: "log", label: "Reading" },
+            { key: "highlights", label: "Highlights", count: highlightsArchive.length },
+            { key: "collections", label: "Collections" },
+          ]}
+        />
+        {view === "log" ? (
+          <LogView entries={logEntries} loaded={loaded} onOpen={openItem} />
+        ) : view === "highlights" ? (
+          <HighlightsList
+            highlights={highlightsArchive}
+            loaded={loaded}
+            selectedItemId={selectedId}
+            onOpen={openItem}
+            onRemove={onRemoveHighlight}
+          />
+        ) : view === "collections" ? (
+          collections.length === 0 ? (
+            <div className="empty">
+              <p className="empty-title">No collections yet.</p>
+              <p className="empty-sub">Search for a topic and save the results as a collection, or add an article to one while reading.</p>
+            </div>
+          ) : (
+            <ul className="rows">
+              {collections.map((c) => (
+                <li key={c.id} className="row">
+                  <button className="row-open" onClick={() => onSelectCollection(c.id)}>
+                    <span className="row-main">
+                      <span className="row-title">{c.name}</span>
+                      <span className="row-meta">
+                        {c.item_count} {c.item_count === 1 ? "source" : "sources"}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : (
+          <>
+            <div className="sub-head">
+              <button className="btn btn-ghost" onClick={() => go("collections")}>
+                ← Collections
+              </button>
+              <h2 className="h4">{currentCollection?.name ?? collectionName}</h2>
+              {collectionId != null && (
+                <ManageAction
+                  label="Delete"
+                  title={`Delete “${collectionName}”?`}
+                  body="The collection goes away; the articles in it stay in your library."
+                  confirmLabel="Delete"
+                  onConfirm={() => onDeleteCollection(collectionId)}
+                />
+              )}
+            </div>
+            <Rows
+              items={fresh ? items : []}
+              loaded={loaded && fresh}
+              selectedId={selectedId}
+              onOpen={openItem}
+              deleteLabel="Remove"
+              onDelete={(id) => collectionId != null && onRemoveFromCollection(collectionId, id)}
+              empty={
+                <>
+                  <p className="empty-title">No sources yet.</p>
+                  <p className="empty-sub">Open an article and use “Add to collection” to gather sources here.</p>
+                </>
+              }
+            />
+          </>
+        )}
+      </>
+    );
+  }
 
   return (
-    <div
-      className={`app${listOpen ? " list-open" : ""}${selectedId != null ? " reading" : ""}${
-        wideView ? " wide" : ""
-      }${view === "newspaper" && !lensActive && selectedId != null ? " paper-reading" : ""}`}
-    >
-      <Nav
-        view={view}
-        feedId={feedId}
-        feeds={feeds}
-        collections={collections}
-        collectionId={collectionId}
-        unreadCount={unreadCount}
-        lensActive={lensActive}
-        savedCount={view === "feed" ? feeds.find((f) => f.id === feedId)?.unread_count ?? 0 : items.length}
-        onSelectSaved={(v) => {
-          setView(v);
-          setFeedId(null);
-          setListOpen(true);
-        }}
-        onSelectFeed={(id) => {
-          setView("feed");
-          setFeedId(id);
-          setListOpen(true);
-        }}
-        onSelectCollection={onSelectCollection}
-        onDeleteCollection={onDeleteCollection}
-        onSelectHighlights={onSelectHighlights}
-        highlightCount={highlightsArchive.length}
-        onSelectBookmarks={onSelectBookmarks}
-        bookmarkCount={bookmarks.length}
-        onSearch={onSearch}
-        onAddFeed={onAddFeed}
-        onDeleteFeed={onDeleteFeed}
-        captureSlot={<Capture onCapture={onCapture} />}
-        xAccounts={xAccounts}
-        xAccountId={xAccountId}
-        xUnreadCount={xUnread}
-        onSelectX={onSelectX}
-        onFollowX={onFollowX}
-        onUnfollowX={onUnfollowX}
-        onSelectDiscover={onSelectDiscover}
-        onSelectNewspaper={onSelectNewspaper}
-        newspaperPrinting={paperRunning}
-        discoverCount={discover?.suggestions.length ?? 0}
-        discoverRunning={discoverRunning}
-      />
-      {view === "newspaper" && !lensActive ? (
-        <Newspaper
-          state={paper}
-          edition={edition}
-          loadingEdition={loadingEdition}
-          onSelectEdition={onSelectEdition}
-          onPrint={onPrintEdition}
-          onSaveSchedule={onSavePaperSchedule}
-          onOpenStory={onOpenStory}
-          onBackToNav={onBackToNav}
-        />
-      ) : view === "discover" && !lensActive ? (
-        <Discover
-          state={discover}
-          notice={discoverNotice}
-          onStart={onStartDiscover}
-          onFollow={onFollowSuggestion}
-          onDismiss={onDismissSuggestion}
-          onBackToNav={onBackToNav}
-        />
-      ) : view === "x" && !lensActive ? (
-        <XStream
-          posts={xPosts}
-          account={xAccounts.find((a) => a.id === xAccountId) ?? null}
-          status={xStatus}
-          loaded={loaded}
-          error={error}
-          grouping={xGrouping}
-          onGroupingChange={onGroupingChange}
-          onMark={onMarkX}
-          onAddTag={onAddXTag}
-          onRemoveTag={onRemoveXTag}
-          onSetTheme={onSetXTheme}
-          onAddHighlight={onAddXHighlight}
-          onRemoveHighlight={onRemoveXHighlight}
-          onRefresh={onRefreshX}
-          onBackToNav={onBackToNav}
-        />
-      ) : view === "highlights" ? (
-        <HighlightsList
-          highlights={highlightsArchive}
-          loaded={loaded}
-          selectedItemId={selectedId}
-          onOpen={openItem}
-          onRemove={onRemoveHighlight}
-          onBackToNav={onBackToNav}
-        />
-      ) : view === "bookmarks" ? (
-        <BookmarksList
-          bookmarks={bookmarks}
-          loaded={loaded}
-          onDelete={onDeleteBookmark}
-          onAddTag={onAddBookmarkTag}
-          onRemoveTag={onRemoveBookmarkTag}
-          onBackToNav={onBackToNav}
-        />
-      ) : (
-        <List
-          items={displayItems}
-          view={view === "x" || view === "discover" || view === "newspaper" ? "all" : view}
-          feedTitle={view === "feed" ? feeds.find((f) => f.id === feedId)?.title ?? "Feed" : null}
-          collectionInfo={collectionInfo}
-          loaded={loaded}
-          selectedId={selectedId}
-          notice={notice}
-          error={error}
-          lensQuery={lensQuery}
-          onLensChange={setLensQuery}
-          lensFocusTick={lensFocusTick}
-          lensInfo={
-            lensActive
-              ? { savedCount: lensResults?.saved_count ?? 0, feedCount: lensResults?.feed_count ?? 0 }
-              : null
-          }
-          onSaveAsCollection={onSaveCollection}
-          onSelect={openItem}
-          onDelete={onDelete}
-          onRemoveFromCollection={onRemoveFromCollection}
-          onBackToNav={onBackToNav}
+    <div className={`app tab-${tab}${selectedId != null ? " reading" : ""}${sheet ? " sheet-open" : ""}`}>
+      <nav className="tabbar" aria-label="Sections">
+        <span className="tabbar-brand title-brand">Trove</span>
+        {tabs.map((tb) => (
+          <button
+            key={tb.key}
+            className={`tabbar-item ${tab === tb.key ? "on" : ""}`}
+            aria-current={tab === tb.key ? "page" : undefined}
+            onClick={() => onSelectTab(tb.key)}
+          >
+            <Icon name={tb.icon} size={22} />
+            <span className="tabbar-label">{tb.label}</span>
+            {tb.badge ? <span className="tabbar-badge" aria-label={`${tb.badge} unread`}>{tb.badge > 99 ? "99+" : tb.badge}</span> : null}
+          </button>
+        ))}
+      </nav>
+
+      <main className="main">
+        <header className="topbar">
+          <h1 className="topbar-title">{TITLES[tab]}</h1>
+          <div className="topbar-actions">
+            {tab === "saved" && <Capture onCapture={onCapture} />}
+            {tab === "feeds" && (
+              <button className="btn btn-ghost topbar-manage"
+                onClick={() => setSheet(view === "x" ? "manage-people" : "manage-blogs")}>
+                <Icon name="sliders" size={16} />
+                {view === "x" ? "Manage people" : "Manage blogs"}
+              </button>
+            )}
+            <button className="btn-icon-plain" onClick={onSearch} aria-label="Search">
+              <Icon name="search" />
+            </button>
+          </div>
+        </header>
+        {notice && <div className="banner notice">{notice}</div>}
+        {error && tab !== "feeds" && <div className="banner banner-error">{error}</div>}
+        <div className="main-body">{body}</div>
+      </main>
+
+      {sheet === "search" && (
+        <Sheet title="Search" onClose={() => { setSheet(null); setLensQuery(""); }}>
+          <SearchPanel
+            query={lensQuery}
+            onQuery={setLensQuery}
+            results={lensResults}
+            onOpen={openItem}
+            onSaveAsCollection={onSaveCollection}
+            onDiscover={onSelectDiscover}
+            focusTick={lensFocusTick}
+          />
+        </Sheet>
+      )}
+      {sheet === "discover" && (
+        <Sheet title="Discover" onClose={() => setSheet(null)}>
+          <Discover
+            state={discover}
+            notice={discoverNotice}
+            onStart={onStartDiscover}
+            onFollow={onFollowSuggestion}
+            onDismiss={onDismissSuggestion}
+          />
+        </Sheet>
+      )}
+      {(sheet === "manage-blogs" || sheet === "manage-people") && (
+        <Sheet title={sheet === "manage-blogs" ? "Manage blogs" : "Manage people"} onClose={() => setSheet(null)}>
+          <ManageSources
+            kind={sheet === "manage-blogs" ? "blogs" : "people"}
+            feeds={feeds}
+            xAccounts={xAccounts}
+            onAddFeed={onAddFeed}
+            onDeleteFeed={onDeleteFeed}
+            onFollowX={onFollowX}
+            onUnfollowX={onUnfollowX}
+            onDiscover={onSelectDiscover}
+          />
+        </Sheet>
+      )}
+      {sheet === "pick-blogs" && (
+        <Sheet title="Choose blogs" onClose={() => setSheet(null)}>
+          <BlogPicker
+            feeds={feeds}
+            selected={blogIds}
+            onDone={(ids) => {
+              setBlogIds(ids);
+              setSheet(null);
+            }}
+            onManage={() => setSheet("manage-blogs")}
+          />
+        </Sheet>
+      )}
+
+      {selectedId != null && (
+        <Reader
+          item={selected}
+          highlightTopics={matchedTopics}
+          collections={collections}
+          onMarkUnread={onMarkUnread}
+          onRetry={onRetry}
+          onBack={onBack}
+          onSave={onSave}
+          onAddHighlight={onAddHighlight}
+          onRemoveHighlight={onRemoveHighlight}
         />
       )}
-      <Reader
-        item={selected}
-        highlightTopics={matchedTopics}
-        collections={collections}
-        onMarkUnread={onMarkUnread}
-        onRetry={onRetry}
-        onBack={onBack}
-        onSave={onSave}
-        onToggleCollection={onToggleCollection}
-        onCreateCollectionForItem={onCreateCollectionForItem}
-        onAddHighlight={onAddHighlight}
-        onRemoveHighlight={onRemoveHighlight}
-      />
     </div>
   );
 }

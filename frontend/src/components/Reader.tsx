@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { offsetsOf, paintHighlights } from "../highlights";
 import { renderMarkdown } from "../render";
 import type { Collection, ItemFull } from "../types";
-import { CollectionPicker } from "./CollectionPicker";
+import { SaveButton, type SaveChoice } from "./SaveButton";
 
 interface Props {
   item: ItemFull | null;
@@ -11,9 +11,8 @@ interface Props {
   onMarkUnread: (id: number) => void;
   onRetry: (id: number) => void;
   onBack: () => void;
-  onSave: (id: number) => void;
-  onToggleCollection: (collectionId: number, itemId: number, isMember: boolean) => void;
-  onCreateCollectionForItem: (name: string, itemId: number) => void;
+  /** Save to the library, optionally into collections (also edits collections once saved). */
+  onSave: (id: number, choice: SaveChoice) => Promise<void>;
   onAddHighlight: (itemId: number, sel: { quote: string; start: number; end: number }) => void;
   onRemoveHighlight: (hid: number) => void;
 }
@@ -46,7 +45,7 @@ function MetaPanel({ item, highlightTopics }: { item: ItemFull; highlightTopics:
           <div className="ai-badge">✦ Auto-generated</div>
           {item.summary && <p className="summary">{item.summary}</p>}
           {item.source_type && (
-            <div className="field">
+            <div className="meta-field">
               <div className="k">Source type</div>
               <div className="v">
                 <span className={`src-pill src-${item.source_type}`}>{SOURCE_LABEL[item.source_type]}</span>
@@ -54,7 +53,7 @@ function MetaPanel({ item, highlightTopics }: { item: ItemFull; highlightTopics:
             </div>
           )}
           {item.claims.length > 0 && (
-            <div className="field">
+            <div className="meta-field">
               <div className="k">Key claims</div>
               <ul className="claims">
                 {item.claims.map((c, i) => (
@@ -64,7 +63,7 @@ function MetaPanel({ item, highlightTopics }: { item: ItemFull; highlightTopics:
             </div>
           )}
           {item.topics.length > 0 && (
-            <div className="field">
+            <div className="meta-field">
               <div className="k">Topics</div>
               <div className="tags">
                 {item.topics.map((t) => (
@@ -79,12 +78,12 @@ function MetaPanel({ item, highlightTopics }: { item: ItemFull; highlightTopics:
       )}
       <div className="divider" />
       {item.reading_minutes ? (
-        <div className="field">
+        <div className="meta-field">
           <div className="k">Reading time</div>
           <div className="v">{item.reading_minutes} minutes</div>
         </div>
       ) : null}
-      <div className="field">
+      <div className="meta-field">
         <div className="k">Original</div>
         <div className="v">
           <a href={item.original_url} target="_blank" rel="noopener noreferrer">
@@ -104,8 +103,6 @@ export function Reader({
   onRetry,
   onBack,
   onSave,
-  onToggleCollection,
-  onCreateCollectionForItem,
   onAddHighlight,
   onRemoveHighlight,
 }: Props) {
@@ -202,22 +199,6 @@ export function Reader({
         <article className="article">
           <div className="article-head">
             {item.category && <div className="eyebrow">{item.category}</div>}
-            <div className="article-actions">
-              {item.lane === "feed" && (
-                <button className="save-btn" onClick={() => onSave(item.id)}>
-                  Save to library
-                </button>
-              )}
-              <CollectionPicker
-                collections={collections}
-                memberIds={item.collection_ids}
-                onToggle={(cid, isMember) => onToggleCollection(cid, item.id, isMember)}
-                onCreate={(name) => onCreateCollectionForItem(name, item.id)}
-              />
-              <button className="ghost mark-unread" onClick={() => onMarkUnread(item.id)}>
-                Mark unread
-              </button>
-            </div>
           </div>
           <h1>{item.title ?? item.original_url}</h1>
           <div className="byline">
@@ -229,6 +210,12 @@ export function Reader({
             ]
               .filter(Boolean)
               .join(" · ")}
+          </div>
+          <div className="article-actions">
+            <SaveButton item={item} collections={collections} onSave={onSave} />
+            <button className="btn btn-ghost mark-unread" onClick={() => onMarkUnread(item.id)}>
+              Mark unread
+            </button>
           </div>
           {item.extraction_status === "partial" && (
             <div className="partial-banner">
@@ -256,9 +243,14 @@ export function Reader({
   return (
     <section className="reader">
       {item && (
-        <button className="reader-back" onClick={onBack} aria-label="Back to the list">
-          ← Back
-        </button>
+        <div className="reader-bar">
+          <button className="reader-back" onClick={onBack} aria-label="Back to the list">
+            ← Back
+          </button>
+          <a className="btn btn-ghost" href={item.original_url} target="_blank" rel="noopener noreferrer">
+            Original ↗
+          </a>
+        </div>
       )}
       {content}
       {pending && (

@@ -63,7 +63,8 @@ def _kept_clause() -> str:
     """Posts you've invested in (tagged or highlighted) — never dropped or aged out."""
     return (
         "(EXISTS (SELECT 1 FROM item_topics it WHERE it.item_id = items.id) "
-        "OR EXISTS (SELECT 1 FROM highlights h WHERE h.item_id = items.id))"
+        "OR EXISTS (SELECT 1 FROM highlights h WHERE h.item_id = items.id) "
+        "OR items.logged_at IS NOT NULL)"
     )
 
 

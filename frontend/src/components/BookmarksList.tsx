@@ -7,7 +7,7 @@ interface Props {
   onDelete: (id: number) => void;
   onAddTag: (id: number, name: string) => void;
   onRemoveTag: (id: number, name: string) => void;
-  onBackToNav: () => void;
+  onBackToNav?: () => void;
 }
 
 const TrashIcon = () => (
@@ -35,7 +35,7 @@ function BookmarkCard({ bm, onDelete, onAddTag, onRemoveTag }: {
   const host = bm.source ?? bm.original_url.replace(/^https?:\/\//, "").split("/")[0];
 
   return (
-    <div className="card bm-card">
+    <div className="row bm-card">
       <div className="bm-main">
         <Favicon bm={bm} />
         <div className="bm-body">
@@ -81,7 +81,7 @@ function BookmarkCard({ bm, onDelete, onAddTag, onRemoveTag }: {
           </div>
         </div>
       </div>
-      <div className="card-actions">
+      <div className="row-actions">
         {confirm ? (
           <>
             <button className="danger" onClick={() => { onDelete(bm.id); setConfirm(false); }}>
@@ -92,7 +92,7 @@ function BookmarkCard({ bm, onDelete, onAddTag, onRemoveTag }: {
             </button>
           </>
         ) : (
-          <button className="card-delete" aria-label={`Delete bookmark ${bm.title ?? ""}`} onClick={() => setConfirm(true)}>
+          <button className="row-delete" aria-label={`Delete bookmark ${bm.title ?? ""}`} onClick={() => setConfirm(true)}>
             <TrashIcon />
           </button>
         )}
@@ -101,7 +101,7 @@ function BookmarkCard({ bm, onDelete, onAddTag, onRemoveTag }: {
   );
 }
 
-export function BookmarksList({ bookmarks, loaded, onDelete, onAddTag, onRemoveTag, onBackToNav }: Props) {
+export function BookmarksList({ bookmarks, loaded, onDelete, onAddTag, onRemoveTag }: Props) {
   const [activeTag, setActiveTag] = useState<string | null>(null);
 
   const allTags = useMemo(() => {
@@ -115,9 +115,6 @@ export function BookmarksList({ bookmarks, loaded, onDelete, onAddTag, onRemoveT
   return (
     <section className="list">
       <div className="list-head">
-        <button className="list-back" onClick={onBackToNav} aria-label="Back to menu">
-          ← Menu
-        </button>
         <h2>Bookmarks</h2>
         <div className="sub">Links you keep — open in a new tab</div>
         {allTags.length > 0 && (
@@ -144,7 +141,7 @@ export function BookmarksList({ bookmarks, loaded, onDelete, onAddTag, onRemoveT
           <p className="empty-sub">Paste a URL with “+ URL” and choose “Bookmark” to keep a link here.</p>
         </div>
       ) : (
-        <div className="cards">
+        <div className="rows">
           {shown.map((bm) => (
             <BookmarkCard key={bm.id} bm={bm} onDelete={onDelete} onAddTag={onAddTag} onRemoveTag={onRemoveTag} />
           ))}

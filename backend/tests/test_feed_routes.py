@@ -33,8 +33,33 @@ def test_add_feed_and_list(client, fake_resolve):
     assert all(i["lane"] == "feed" for i in items)
 
 
-def test_feed_view_requires_feed_id(client):
-    assert client.get("/api/items?view=feed").status_code == 422
+def test_feed_view_without_id_merges_all_feeds(client, monkeypatch):
+    parsed = {
+        "https://a.com": ("https://a.com/feed", ParsedFeed(title="A", site_url="https://a.com", entries=[
+            Entry(title="A1", link="https://a.com/1", summary="", published="2026-07-01")])),
+        "https://b.com": ("https://b.com/feed", ParsedFeed(title="B", site_url="https://b.com", entries=[
+            Entry(title="B1", link="https://b.com/1", summary="", published="2026-07-02")])),
+    }
+    monkeypatch.setattr(feedfetch, "resolve_feed", lambda url, **kw: parsed[url])
+    client.post("/api/feeds", json={"url": "https://a.com"})
+    client.post("/api/feeds", json={"url": "https://b.com"})
+    r = client.get("/api/items?view=feed")
+    assert r.status_code == 200
+    assert {i["title"] for i in r.json()["items"]} == {"A1", "B1"}
+
+
+def test_feed_view_with_several_ids_merges_just_those(client, monkeypatch):
+    parsed = {
+        u: (f"{u}/feed", ParsedFeed(title=n, site_url=u, entries=[
+            Entry(title=f"{n}1", link=f"{u}/1", summary="", published="2026-07-01")]))
+        for u, n in [("https://a.com", "A"), ("https://b.com", "B"), ("https://c.com", "C")]
+    }
+    monkeypatch.setattr(feedfetch, "resolve_feed", lambda url, **kw: parsed[url])
+    ids = [client.post("/api/feeds", json={"url": u}).json()["feed"]["id"] for u in parsed]
+    r = client.get(f"/api/items?view=feed&feed_ids={ids[0]},{ids[2]}")
+    assert r.status_code == 200
+    assert {i["title"] for i in r.json()["items"]} == {"A1", "C1"}
+    assert client.get("/api/items?view=feed&feed_ids=1,x").status_code == 422
 
 
 def test_saved_view_excludes_feed_items(client, fake_resolve):

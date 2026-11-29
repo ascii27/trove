@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -45,6 +45,7 @@ vi.mock("../api", () => ({
     printEdition: vi.fn(),
     edition: vi.fn(),
     savePaperSettings: vi.fn(),
+    readingLog: vi.fn(),
   },
 }));
 
@@ -52,6 +53,7 @@ const mockApi = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   mockApi.feeds.mockResolvedValue({ feeds: [] });
   mockApi.collections.mockResolvedValue({ collections: [] });
   mockApi.highlights.mockResolvedValue({ highlights: [] });
@@ -61,7 +63,18 @@ beforeEach(() => {
   mockApi.xPosts.mockResolvedValue({ posts: [], unread_count: 0 });
   mockApi.discover.mockResolvedValue(discoverState());
   mockApi.paper.mockResolvedValue(paperState());
+  mockApi.readingLog.mockResolvedValue({ items: [] });
 });
+
+/** A button in the bottom tab bar / left rail. */
+const tab = (name: RegExp) => within(screen.getByRole("navigation", { name: "Sections" })).getByRole("button", { name });
+
+/** Render and go to the Saved tab (the app opens on Today). */
+async function openSaved() {
+  render(<App />);
+  await screen.findByRole("navigation", { name: "Sections" });
+  await userEvent.click(tab(/^Saved/));
+}
 
 const SETTINGS = { schedule: "off", hour: 6, tz: "UTC", last_scheduled: null };
 
@@ -105,7 +118,7 @@ describe("App", () => {
     mockApi.get.mockResolvedValue({ item: full({ id: 5, read_state: "unread" }) });
     mockApi.markRead.mockResolvedValue({ item: full({ id: 5, read_state: "read" }), unread_count: 0 });
 
-    render(<App />);
+    await openSaved();
     const card = await screen.findByRole("button", { name: "The anatomy of an internal developer platform" });
     await userEvent.click(card);
 
@@ -129,8 +142,8 @@ describe("App", () => {
       item: full({ id: 9, extraction_status: "extracting", enrichment_status: "pending", title: null, summary: null, content_text: null }),
     });
 
-    render(<App />);
-    await screen.findByText(/library is empty/i);
+    await openSaved();
+    await screen.findByText(/all caught up/i);
 
     await userEvent.click(screen.getByRole("button", { name: /save a url/i }));
     await userEvent.type(screen.getByLabelText(/url to save/i), "https://example.com/post");
@@ -144,11 +157,11 @@ describe("App", () => {
     mockApi.list.mockResolvedValue({ items: [], unread_count: 0 });
     mockApi.bookmarks.mockResolvedValue({ bookmarks: [bookmark({ id: 3, title: "ripgrep" })] });
 
-    render(<App />);
-    await screen.findByText(/library is empty/i);
+    await openSaved();
+    await screen.findByText(/all caught up/i);
 
     mockApi.list.mockClear();
-    await userEvent.click(screen.getByRole("button", { name: /^Bookmarks/ }));
+    await userEvent.click(screen.getByRole("tab", { name: /^Bookmarks/ }));
 
     // the bookmark's title renders as an external link, not a reader item
     const link = await screen.findByRole("link", { name: "ripgrep" });
@@ -163,7 +176,7 @@ describe("App", () => {
       .mockResolvedValue({ items: [], unread_count: 0 });
     mockApi.remove.mockResolvedValue({ deleted: true, unread_count: 0 });
 
-    render(<App />);
+    await openSaved();
     await screen.findByRole("button", { name: "Doomed" });
 
     await userEvent.click(screen.getByRole("button", { name: /delete doomed/i }));
@@ -183,11 +196,10 @@ describe("App", () => {
     });
 
     render(<App />);
-    await screen.findByText(/library is empty/i);
-
+    await userEvent.click(await screen.findByRole("button", { name: "Search" }));
     await userEvent.type(screen.getByLabelText(/search your library/i), "AI");
     await waitFor(() => expect(mockApi.lens).toHaveBeenCalledWith("AI"));
-    expect(await screen.findByText(/reading about/i)).toBeInTheDocument();
+    expect(await screen.findByText(/2 results · 1 saved, 1 from feeds/i)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Saved AI piece" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Feed AI piece" })).toBeInTheDocument();
   });
@@ -204,7 +216,7 @@ describe("App", () => {
     mockApi.getCollection.mockResolvedValue({ collection: { id: 8, name: "AI", query: "AI", item_count: 2 }, items: [] });
 
     render(<App />);
-    await screen.findByText(/library is empty/i);
+    await userEvent.click(await screen.findByRole("button", { name: "Search" }));
     await userEvent.type(screen.getByLabelText(/search your library/i), "AI");
     await waitFor(() => expect(mockApi.lens).toHaveBeenCalledWith("AI"));
 
@@ -214,7 +226,15 @@ describe("App", () => {
     await waitFor(() => expect(mockApi.createCollection).toHaveBeenCalledWith("AI", "AI", [1, 2]));
   });
 
-  it("adds a feed, shows it in the nav, and opens its items", async () => {
+  it("opens on Today's paper", async () => {
+    mockApi.list.mockResolvedValue({ items: [], unread_count: 0 });
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Today" })).toBeInTheDocument();
+    expect(tab(/^Today/)).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(mockApi.paper).toHaveBeenCalled());
+  });
+
+  it("adds a blog from Manage blogs", async () => {
     mockApi.list.mockResolvedValue({ items: [], unread_count: 0 });
     mockApi.feeds
       .mockResolvedValueOnce({ feeds: [] }) // initial
@@ -222,20 +242,85 @@ describe("App", () => {
     mockApi.addFeed.mockResolvedValue({ feed: feed({ id: 2, title: "Pragmatic Engineer" }), duplicate: false });
 
     render(<App />);
-    await screen.findByText(/library is empty/i);
-
-    await userEvent.click(screen.getByRole("button", { name: /add a feed/i }));
-    await userEvent.type(screen.getByLabelText(/feed or site url/i), "https://blog.pragmaticengineer.com");
-    await userEvent.click(screen.getByRole("button", { name: /^add feed$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Feeds/ }));
+    await userEvent.click(screen.getByRole("button", { name: /manage blogs/i }));
+    const sheet = screen.getByRole("dialog", { name: "Manage blogs" });
+    // blogs only — people have their own screen
+    expect(within(sheet).queryByRole("region", { name: "People on X" })).not.toBeInTheDocument();
+    await userEvent.click(within(sheet).getByRole("button", { name: /add a feed/i }));
+    await userEvent.type(within(sheet).getByLabelText(/feed or site url/i), "https://blog.pragmaticengineer.com");
+    await userEvent.click(within(sheet).getByRole("button", { name: /^add feed$/i }));
 
     await waitFor(() => expect(mockApi.addFeed).toHaveBeenCalledWith("https://blog.pragmaticengineer.com"));
-    // the feed view is selected and requested from the API
-    await waitFor(() => expect(mockApi.list).toHaveBeenCalledWith("feed", 2));
-    // the feed appears in the nav (as a selectable button)
-    expect(await screen.findByRole("button", { name: /^Pragmatic Engineer/ })).toBeInTheDocument();
+    expect(await within(sheet).findByText("Pragmatic Engineer")).toBeInTheDocument();
   });
 
-  it("follows an X account and shows its posts as a grouped stream", async () => {
+  it("reads a chosen few blogs, remembers the choice, and goes back to all", async () => {
+    mockApi.list.mockResolvedValue({ items: [], unread_count: 0 });
+    mockApi.feeds.mockResolvedValue({
+      feeds: [
+        feed({ id: 2, title: "Pragmatic Engineer", unread_count: 1 }),
+        feed({ id: 3, title: "Chartbook", unread_count: 0 }),
+        feed({ id: 4, title: "Granted", unread_count: 2 }),
+      ],
+    });
+
+    const { unmount } = render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Feeds/ }));
+    await waitFor(() => expect(mockApi.list).toHaveBeenCalledWith("feed", undefined));
+    await userEvent.click(await screen.findByRole("button", { name: /choose blogs/i }));
+
+    const picker = screen.getByRole("dialog", { name: "Choose blogs" });
+    await userEvent.click(within(picker).getByLabelText(/Granted/));
+    await userEvent.click(within(picker).getByLabelText(/Chartbook/));
+    await userEvent.click(within(picker).getByRole("button", { name: "Show 2 blogs" }));
+
+    await waitFor(() => expect(mockApi.list).toHaveBeenLastCalledWith("feed", [3, 4]));
+    expect(screen.getByRole("button", { name: /showing 2 blogs/i })).toHaveTextContent("Chartbook, Granted");
+
+    // The choice survives a reload.
+    unmount();
+    mockApi.list.mockClear();
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Feeds/ }));
+    await waitFor(() => expect(mockApi.list).toHaveBeenCalledWith("feed", [3, 4]));
+
+    await userEvent.click(await screen.findByRole("button", { name: "Show all" }));
+    await waitFor(() => expect(mockApi.list).toHaveBeenLastCalledWith("feed", undefined));
+  });
+
+  it("shows every blog's posts together, grouped by day", async () => {
+    const today = new Date().toISOString().slice(0, 19);
+    mockApi.feeds.mockResolvedValue({ feeds: [feed({ id: 2, title: "Pragmatic Engineer", unread_count: 1 })] });
+    mockApi.list.mockResolvedValue({
+      items: [summary({ id: 4, lane: "feed", title: "Fresh post", source: "Pragmatic Engineer", published_at: today })],
+      unread_count: 0,
+    });
+
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Feeds/ }));
+    await waitFor(() => expect(mockApi.list).toHaveBeenCalledWith("feed", undefined));
+    const day = await screen.findByRole("region", { name: "Today" });
+    expect(within(day).getByRole("button", { name: "Fresh post" })).toBeInTheDocument();
+  });
+
+  it("unsubscribes from a blog in Sources after a confirm", async () => {
+    mockApi.list.mockResolvedValue({ items: [], unread_count: 0 });
+    mockApi.feeds.mockResolvedValue({ feeds: [feed({ id: 2, title: "Pragmatic Engineer", unread_count: 1 })] });
+    mockApi.removeFeed.mockResolvedValue({ deleted: true });
+
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Feeds/ }));
+    await userEvent.click(screen.getByRole("button", { name: /manage blogs/i }));
+    const sheet = screen.getByRole("dialog", { name: "Manage blogs" });
+    await userEvent.click(within(sheet).getByRole("button", { name: "Unsubscribe" }));
+
+    const confirm = await screen.findByRole("dialog", { name: /unsubscribe from pragmatic engineer/i });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Unsubscribe" }));
+    await waitFor(() => expect(mockApi.removeFeed).toHaveBeenCalledWith(2));
+  });
+
+  it("follows someone on X and shows their posts under People", async () => {
     const acct = xAccount({ id: 3 });
     mockApi.list.mockResolvedValue({ items: [], unread_count: 0 });
     mockApi.followX.mockResolvedValue({ account: acct, duplicate: false });
@@ -244,14 +329,74 @@ describe("App", () => {
     mockApi.xPosts.mockResolvedValue({ posts: [xPost({ id: 11, published_at: now })], unread_count: 1 });
 
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "Follow someone on X" }));
-    await userEvent.type(screen.getByLabelText("@handle or profile link"), "@jane");
-    await userEvent.click(screen.getByRole("button", { name: "Follow" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Feeds/ }));
+    await userEvent.click(screen.getByRole("tab", { name: /^People/ }));
+    await userEvent.click(screen.getByRole("button", { name: /manage people/i }));
+    const sheet = screen.getByRole("dialog", { name: "Manage people" });
+    expect(within(sheet).queryByRole("region", { name: "Blogs" })).not.toBeInTheDocument();
+    await userEvent.click(within(sheet).getByRole("button", { name: "Follow someone on X" }));
+    await userEvent.type(within(sheet).getByLabelText("@handle or profile link"), "@jane");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Follow" }));
 
     await waitFor(() => expect(mockApi.followX).toHaveBeenCalledWith("@jane"));
     await waitFor(() => expect(mockApi.xPosts).toHaveBeenCalledWith(3));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Close manage people" }));
+    expect(screen.getByRole("tab", { name: /^People/ })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Agents need better evals.")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Today" })).toBeInTheDocument();
+  });
+
+  it("logs what you open and takes it out when you mark it unread", async () => {
+    mockApi.list.mockResolvedValue({ items: [summary({ id: 5, read_state: "unread" })], unread_count: 1 });
+    mockApi.get.mockResolvedValue({ item: full({ id: 5, read_state: "unread" }) });
+    mockApi.markRead.mockResolvedValue({ item: full({ id: 5, read_state: "read" }), unread_count: 0 });
+    mockApi.markUnread.mockResolvedValue({ item: full({ id: 5, read_state: "unread" }), unread_count: 1 });
+
+    await openSaved();
+    await userEvent.click(await screen.findByRole("button", { name: "The anatomy of an internal developer platform" }));
+    await waitFor(() => expect(mockApi.markRead).toHaveBeenCalledWith(5));
+
+    mockApi.readingLog.mockResolvedValue({
+      items: [{ ...summary({ id: 5 }), logged_at: new Date().toISOString().slice(0, 19), log_note: null,
+        topics: ["Platform engineering"], highlight_count: 2 }],
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^back/i }));
+    await userEvent.click(tab(/^Log/));
+    const today = await screen.findByRole("region", { name: "Today" });
+    expect(within(today).getByRole("button", { name: "The anatomy of an internal developer platform" })).toBeInTheDocument();
+    expect(screen.getByText("2 highlights")).toBeInTheDocument();
+
+    // Reopen it from the log and mark it unread: it leaves the log.
+    mockApi.readingLog.mockClear();
+    await userEvent.click(within(today).getByRole("button", { name: "The anatomy of an internal developer platform" }));
+    mockApi.readingLog.mockResolvedValue({ items: [] });
+    await userEvent.click(await screen.findByRole("button", { name: /mark unread/i }));
+    await waitFor(() => expect(mockApi.markUnread).toHaveBeenCalledWith(5));
+    await waitFor(() => expect(mockApi.readingLog).toHaveBeenCalled());
+    await userEvent.click(screen.getByRole("button", { name: /^back/i }));
+    expect(await screen.findByText("Nothing read yet.")).toBeInTheDocument();
+  });
+
+  it("saves a blog post into the library and a new collection from one button", async () => {
+    mockApi.feeds.mockResolvedValue({ feeds: [feed({ id: 2, title: "Pragmatic Engineer", unread_count: 1 })] });
+    mockApi.list.mockResolvedValue({ items: [summary({ id: 4, lane: "feed", title: "Fresh post" })], unread_count: 0 });
+    mockApi.get.mockResolvedValue({ item: full({ id: 4, lane: "feed", read_state: "read", collection_ids: [] }) });
+    mockApi.markRead.mockResolvedValue({ item: full({ id: 4, lane: "feed", read_state: "read" }), unread_count: 0 });
+    mockApi.save.mockResolvedValue({ item: full({ id: 4, lane: "saved" }) });
+    mockApi.createCollection.mockResolvedValue({ collection: { id: 9, name: "Agents", query: null, item_count: 1 } });
+
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /^Feeds/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Fresh post" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+    const dialog = screen.getByRole("dialog", { name: "Save to your library" });
+    await userEvent.type(within(dialog).getByLabelText("New collection"), "Agents");
+    mockApi.get.mockResolvedValue({ item: full({ id: 4, lane: "saved", read_state: "read", collection_ids: [9] }) });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(mockApi.save).toHaveBeenCalledWith(4));
+    expect(mockApi.createCollection).toHaveBeenCalledWith("Agents", null, [4]);
+    expect(await screen.findByText("Saved to your library and “Agents”.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "✓ Saved · 1 collection" })).toBeInTheDocument();
   });
 
   it("runs a discovery search with context and subscribes to a suggested blog", async () => {
@@ -263,7 +408,8 @@ describe("App", () => {
       feed: feed({ id: 4, title: "Wine Folly" }) });
 
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: /^Discover/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Search" }));
+    await userEvent.click(screen.getByRole("button", { name: /find new blogs and people/i }));
     expect(await screen.findByText(/shaped by AI · 2 feeds/)).toBeInTheDocument();
 
     await userEvent.type(screen.getByLabelText(/anything specific/i), "natural wine");
@@ -281,12 +427,12 @@ describe("App", () => {
     await userEvent.click(screen.getByRole("button", { name: "Subscribe" }));
     expect(mockApi.followSuggestion).toHaveBeenCalledWith(11);
     expect(await screen.findByText("Subscribed to Wine Folly.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Wine Folly/ })).toBeInTheDocument(); // now in the nav
 
-    // Discover's messages stay on Discover.
-    await userEvent.click(screen.getByRole("button", { name: /^All saved/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Close discover" }));
+    await userEvent.click(tab(/^Feeds/));
+    await userEvent.click(await screen.findByRole("button", { name: /choose blogs/i }));
+    expect(within(screen.getByRole("dialog", { name: "Choose blogs" })).getByLabelText(/Wine Folly/)).toBeInTheDocument();
     expect(screen.queryByText("Subscribed to Wine Folly.")).not.toBeInTheDocument();
-    expect(screen.queryByText("Found 1 new suggestion.")).not.toBeInTheDocument();
   }, 10000);
 
   it("prints the first edition, then opens a story from it in the reader", async () => {
@@ -309,7 +455,6 @@ describe("App", () => {
     mockApi.get.mockResolvedValue({ item: full({ id: 6, read_state: "read", title: "Healthier code" }) });
 
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: /^Today's paper/ }));
     await userEvent.click(await screen.findByRole("button", { name: "Print the first edition" }));
     expect(mockApi.printEdition).toHaveBeenCalled();
     expect(await screen.findByRole("status")).toHaveTextContent("Printing a new edition");

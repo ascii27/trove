@@ -1,4 +1,5 @@
 import type {
+  LogEntry,
   Bookmark,
   Collection,
   DiscoverKinds,
@@ -61,11 +62,13 @@ export interface AddFeedResponse {
 }
 
 export const api = {
-  list: (view: "all" | "unread" | "feed", feedId?: number) =>
-    req<ListResponse>(`/api/items?view=${view}${feedId != null ? `&feed_id=${feedId}` : ""}`),
+  /** For "feed", pass the blogs to merge; none means every blog. */
+  list: (view: "all" | "unread" | "feed", feedIds?: number[]) =>
+    req<ListResponse>(`/api/items?view=${view}${feedIds?.length ? `&feed_ids=${feedIds.join(",")}` : ""}`),
   get: (id: number) => req<{ item: ItemFull }>(`/api/items/${id}`),
   capture: (url: string, kind: "saved" | "bookmark" = "saved") =>
     req<CaptureResponse>("/api/items", { method: "POST", body: JSON.stringify({ url, kind }) }),
+  readingLog: () => req<{ items: LogEntry[] }>("/api/log"),
   markRead: (id: number) =>
     req<{ item: ItemFull; unread_count: number }>(`/api/items/${id}/read`, { method: "POST" }),
   markUnread: (id: number) =>

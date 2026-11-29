@@ -7,7 +7,7 @@ interface Props {
   selectedItemId: number | null;
   onOpen: (itemId: number) => void;
   onRemove: (hid: number) => void;
-  onBackToNav: () => void;
+  onBackToNav?: () => void;
 }
 
 const TrashIcon = () => (
@@ -16,15 +16,12 @@ const TrashIcon = () => (
   </svg>
 );
 
-export function HighlightsList({ highlights, loaded, selectedItemId, onOpen, onRemove, onBackToNav }: Props) {
+export function HighlightsList({ highlights, loaded, selectedItemId, onOpen, onRemove }: Props) {
   const [confirmId, setConfirmId] = useState<number | null>(null);
 
   return (
     <section className="list">
       <div className="list-head">
-        <button className="list-back" onClick={onBackToNav} aria-label="Back to menu">
-          ← Menu
-        </button>
         <h2>Highlights</h2>
         <div className="sub">Passages you saved while reading</div>
       </div>
@@ -35,11 +32,11 @@ export function HighlightsList({ highlights, loaded, selectedItemId, onOpen, onR
           <p className="empty-sub">Select text while reading an article and tap “✦ Highlight” to save it here.</p>
         </div>
       ) : (
-        <div className="cards">
+        <div className="rows">
           {highlights.map((h) => (
-            <div key={h.id} className={`card quote-card ${selectedItemId === h.item_id ? "selected" : ""}`}>
-              <button className="card-open" onClick={() => onOpen(h.item_id)} aria-label={`Open ${h.title ?? "the source"}`}>
-                <span className="card-main">
+            <div key={h.id} className={`row quote-card ${selectedItemId === h.item_id ? "selected" : ""}`}>
+              <button className="row-open" onClick={() => onOpen(h.item_id)} aria-label={`Open ${h.title ?? "the source"}`}>
+                <span className="row-main">
                   <blockquote className="quote">{h.quote}</blockquote>
                   <span className="meta">
                     <span className="quote-source">{h.title ?? h.original_url}</span>
@@ -47,7 +44,7 @@ export function HighlightsList({ highlights, loaded, selectedItemId, onOpen, onR
                   </span>
                 </span>
               </button>
-              <div className="card-actions">
+              <div className="row-actions">
                 {confirmId === h.id ? (
                   <>
                     <button
@@ -64,7 +61,7 @@ export function HighlightsList({ highlights, loaded, selectedItemId, onOpen, onR
                     </button>
                   </>
                 ) : (
-                  <button className="card-delete" aria-label="Delete highlight" onClick={() => setConfirmId(h.id)}>
+                  <button className="row-delete" aria-label="Delete highlight" onClick={() => setConfirmId(h.id)}>
                     <TrashIcon />
                   </button>
                 )}
