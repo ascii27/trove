@@ -1,7 +1,7 @@
 """FastAPI application: API + background worker + built SPA.
 
 Access is gated by the exe.dev platform (private VM), so there is no app-level
-auth here.
+auth here — except the read-only eva feed (/api/eva/*), which also checks EVA_API_KEY.
 """
 from __future__ import annotations
 
