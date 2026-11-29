@@ -2,10 +2,12 @@
 connection per request via db.cursor()."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+import hmac
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel
 
-from . import db, discover, discoverstore, feedfetch, newspaper, paperstore, store, xsource, xstore
+from . import config, db, discover, discoverstore, evafeed, feedfetch, newspaper, paperstore, store, xsource, xstore
 from .worker import poll_x_account
 from .urls import canonicalize
 
@@ -551,3 +553,30 @@ def save_paper_settings(body: PaperSettingsBody) -> dict:
             paperstore.mark_scheduled(conn, today)
             settings = paperstore.get_settings(conn)
         return {"settings": settings}
+
+
+# ------------------------------------------------------------------- eva ----
+# A read-only feed for hermes (eva's agent). This is the only key-checked part
+# of the API: the key opens /api/eva/* and nothing else.
+def require_eva_key(authorization: str | None = Header(default=None)) -> None:
+    key = config.eva_api_key()
+    if not key:
+        raise HTTPException(status_code=503, detail="The eva feed is off: set TROVE_EVA_API_KEY to turn it on.")
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(token.strip().encode(), key.encode()):
+        raise HTTPException(
+            status_code=401, detail="Send Authorization: Bearer <TROVE_EVA_API_KEY>.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+eva_router = APIRouter(prefix="/eva", dependencies=[Depends(require_eva_key)])
+
+
+@eva_router.get("/changes")
+def eva_changes(after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=evafeed.MAX_LIMIT)) -> dict:
+    with db.cursor() as conn:
+        return evafeed.changes(conn, after, limit)
+
+
+router.include_router(eva_router)

@@ -81,3 +81,9 @@ def discover_effort() -> str:
 def paper_model() -> str:
     """The editor that assembles each edition: one structured call over ~100 short candidates."""
     return os.environ.get("TROVE_PAPER_MODEL", "claude-haiku-5-5")
+
+
+# ---- Eva (hermes) ----
+def eva_api_key() -> str | None:
+    """Bearer key for the read-only /api/eva/* feed. Unset → those routes return 503."""
+    return os.environ.get("TROVE_EVA_API_KEY") or None

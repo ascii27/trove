@@ -227,8 +227,54 @@ def _backfill_reading_log(conn: sqlite3.Connection) -> None:
     )
 
 
+# The eva changes feed (hermes polls it): one row per save or read, numbered in
+# the order they happened. Triggers record them so every code path is covered.
+# Created after MIGRATIONS because they reference columns added there.
+EVA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS eva_changes (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL,                              -- 'saved' | 'read'
+    item_id    INTEGER NOT NULL,                           -- no FK: a deleted item is skipped by the feed
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))     -- UTC; when it happened
+);
+
+CREATE TRIGGER IF NOT EXISTS eva_saved_on_insert AFTER INSERT ON items
+WHEN NEW.lane IN ('saved', 'bookmark')
+BEGIN
+    INSERT INTO eva_changes (kind, item_id) VALUES ('saved', NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS eva_saved_on_promote AFTER UPDATE OF lane ON items
+WHEN NEW.lane IN ('saved', 'bookmark') AND OLD.lane NOT IN ('saved', 'bookmark')
+BEGIN
+    INSERT INTO eva_changes (kind, item_id) VALUES ('saved', NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS eva_read_on_log AFTER UPDATE OF logged_at ON items
+WHEN OLD.logged_at IS NULL AND NEW.logged_at IS NOT NULL
+BEGIN
+    INSERT INTO eva_changes (kind, item_id) VALUES ('read', NEW.id);
+END;
+"""
+
+
+def _backfill_eva_changes(conn: sqlite3.Connection) -> None:
+    """Seed the eva feed with everything saved and read before it existed, in
+    the order it happened (dated by when it happened, so it's past the feed's
+    60-second hold). Clears first so rows a trigger already wrote can't double up."""
+    conn.execute("DELETE FROM eva_changes")
+    conn.execute(
+        "INSERT INTO eva_changes (kind, item_id, created_at) "
+        "SELECT kind, item_id, at FROM ("
+        "  SELECT 'saved' AS kind, id AS item_id, date_saved AS at FROM items WHERE lane IN ('saved', 'bookmark') "
+        "  UNION ALL "
+        "  SELECT 'read', id, logged_at FROM items WHERE logged_at IS NOT NULL"
+        ") ORDER BY at, item_id, kind DESC"  # same instant: the save before the read
+    )
+
+
 # One-time data changes, run in order; PRAGMA user_version records how many ran.
-DATA_MIGRATIONS = [_backfill_reading_log]
+DATA_MIGRATIONS = [_backfill_reading_log, _backfill_eva_changes]
 
 
 def _run_data_migrations(conn: sqlite3.Connection) -> None:
@@ -249,6 +295,7 @@ def init_db(path: str | None = None) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_items_x_account ON items (x_account_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_highlights_item ON highlights (item_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_items_logged ON items (logged_at)")
+        conn.executescript(EVA_SCHEMA)
         _run_data_migrations(conn)
         conn.execute("INSERT OR IGNORE INTO newspaper_settings (id) VALUES (1)")
         conn.commit()
