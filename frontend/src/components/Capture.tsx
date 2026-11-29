@@ -28,7 +28,7 @@ export function Capture({ onCapture }: { onCapture: (url: string, kind: Kind) =>
   if (!open) {
     return (
       <button className="add" onClick={() => setOpen(true)} aria-label="Save a URL">
-        + URL
+        + Save a page
       </button>
     );
   }

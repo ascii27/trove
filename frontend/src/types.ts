@@ -23,6 +23,16 @@ export interface ItemSummary {
   source_type: "primary" | "secondary" | "analysis" | null;
   error_message: string | null;
   matched_topics?: string[]; // present only on lens results
+  published_at?: string | null;
+  image_url?: string | null;
+  logged_at?: string | null; // set when you add it to your reading log
+  log_note?: string | null;
+}
+
+/** An item in your reading log. */
+export interface LogEntry extends ItemSummary {
+  topics: string[];
+  highlight_count: number;
 }
 
 export interface Feed {

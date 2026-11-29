@@ -198,6 +198,9 @@ MIGRATIONS = [
     ("discovery_runs", "output_tokens", "ALTER TABLE discovery_runs ADD COLUMN output_tokens INTEGER"),
     # Newspaper: a lead image per item (feed media, page og:image, or a post's first photo).
     ("items", "image_url", "ALTER TABLE items ADD COLUMN image_url TEXT"),
+    # Log: items you chose to keep a record of reading, with an optional note.
+    ("items", "logged_at", "ALTER TABLE items ADD COLUMN logged_at TEXT"),
+    ("items", "log_note", "ALTER TABLE items ADD COLUMN log_note TEXT"),
 ]
 
 
@@ -214,6 +217,27 @@ def _column_exists(conn: sqlite3.Connection, table: str, column: str) -> bool:
     return any(r["name"] == column for r in conn.execute(f"PRAGMA table_info({table})"))
 
 
+def _backfill_reading_log(conn: sqlite3.Connection) -> None:
+    """Reading now logs itself, but nothing recorded when earlier reads happened:
+    put every already-read blog post and saved article in the log, dated by
+    when it arrived in Trove (the closest date there is)."""
+    conn.execute(
+        "UPDATE items SET logged_at = COALESCE(date_saved, datetime('now')) "
+        "WHERE logged_at IS NULL AND read_state = 'read' AND lane IN ('saved', 'feed')"
+    )
+
+
+# One-time data changes, run in order; PRAGMA user_version records how many ran.
+DATA_MIGRATIONS = [_backfill_reading_log]
+
+
+def _run_data_migrations(conn: sqlite3.Connection) -> None:
+    done = conn.execute("PRAGMA user_version").fetchone()[0]
+    for i, step in enumerate(DATA_MIGRATIONS[done:], start=done + 1):
+        step(conn)
+        conn.execute(f"PRAGMA user_version = {i}")
+
+
 def init_db(path: str | None = None) -> None:
     with connect(path) as conn:
         conn.executescript(SCHEMA)
@@ -224,6 +248,8 @@ def init_db(path: str | None = None) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_items_lane ON items (lane)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_items_x_account ON items (x_account_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_highlights_item ON highlights (item_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_items_logged ON items (logged_at)")
+        _run_data_migrations(conn)
         conn.execute("INSERT OR IGNORE INTO newspaper_settings (id) VALUES (1)")
         conn.commit()
 

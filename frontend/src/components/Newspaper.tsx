@@ -9,7 +9,7 @@ interface Props {
   onPrint: () => Promise<void>;
   onSaveSchedule: (schedule: PaperSchedule, hour: number) => Promise<void>;
   onOpenStory: (story: PaperStory) => void;
-  onBackToNav: () => void;
+  onBackToNav?: () => void;
 }
 
 const SCHEDULES: { key: PaperSchedule; label: string }[] = [
@@ -219,7 +219,6 @@ export function Newspaper({
   onPrint,
   onSaveSchedule,
   onOpenStory,
-  onBackToNav,
 }: Props) {
   const [printErr, setPrintErr] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
@@ -244,9 +243,6 @@ export function Newspaper({
 
   const toolbar = (
     <div className="np-toolbar">
-      <button className="list-back" onClick={onBackToNav} aria-label="Back to menu">
-        ← Menu
-      </button>
       {done.length > 0 && (
         <label className="np-issues">
           <span className="np-visually-hidden">Back issues</span>

@@ -7,7 +7,7 @@ interface Props {
   onStart: (context: string, kinds: DiscoverKinds) => Promise<void>;
   onFollow: (s: Suggestion) => Promise<void>;
   onDismiss: (s: Suggestion) => Promise<void>;
-  onBackToNav: () => void;
+  onBackToNav?: () => void;
 }
 
 const KINDS: { key: DiscoverKinds; label: string }[] = [
@@ -124,7 +124,7 @@ function SuggestionCard({
   );
 }
 
-export function Discover({ state, notice, onStart, onFollow, onDismiss, onBackToNav }: Props) {
+export function Discover({ state, notice, onStart, onFollow, onDismiss }: Props) {
   const [context, setContext] = useState("");
   const [kinds, setKinds] = useState<DiscoverKinds>("all");
   const [startErr, setStartErr] = useState<string | null>(null);
@@ -176,9 +176,6 @@ export function Discover({ state, notice, onStart, onFollow, onDismiss, onBackTo
   return (
     <section className="list disc">
       <div className="list-head">
-        <button className="list-back" onClick={onBackToNav} aria-label="Back to menu">
-          ← Menu
-        </button>
         <h2>Discover</h2>
         <div className="sub">
           {basis ? <>Suggestions shaped by {basis}.</> : "Tell Trove what you're into and it'll find writers to follow."}

@@ -19,7 +19,9 @@ interface Props {
   onAddHighlight: (id: number, sel: { quote: string; start: number; end: number }) => void;
   onRemoveHighlight: (hid: number) => void;
   onRefresh: (accountId: number) => Promise<void>;
-  onBackToNav: () => void;
+  onBackToNav?: () => void;
+  /** Header action for the open account (unfollow). */
+  manage?: React.ReactNode;
 }
 
 const GROUPINGS: { key: Grouping; label: string }[] = [
@@ -228,9 +230,6 @@ export function XStream(props: Props) {
   return (
     <section className="list x-stream" ref={rootRef} onClick={onClick}>
       <div className="list-head">
-        <button className="list-back" onClick={props.onBackToNav} aria-label="Back to menu">
-          ← Menu
-        </button>
         <div className="x-head-row">
           <div>
             <h2>{title}</h2>
@@ -240,6 +239,7 @@ export function XStream(props: Props) {
             </div>
           </div>
           <div className="x-head-actions">
+            {props.manage}
             {account && (
               <button
                 className="ghost-sm"

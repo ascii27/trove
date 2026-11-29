@@ -20,7 +20,8 @@ EAGER_PER_POLL = 10
 _LIST_COLS = (
     "id, url_canonical, lane, feed_id, title, author, source, publish_date, word_count, "
     "reading_minutes, original_url, date_saved, read_state, extraction_status, "
-    "enrichment_status, summary, category, source_type, error_message"
+    "enrichment_status, summary, category, source_type, error_message, "
+    "published_at, image_url, logged_at, log_note"
 )
 
 
@@ -87,10 +88,22 @@ def get_item(conn: sqlite3.Connection, item_id: int) -> dict | None:
     return item
 
 
-def list_items(conn: sqlite3.Connection, view: str = "all", feed_id: int | None = None) -> list[dict]:
+def list_items(
+    conn: sqlite3.Connection,
+    view: str = "all",
+    feed_id: int | None = None,
+    feed_ids: list[int] | None = None,
+) -> list[dict]:
     if view == "feed":
         # Feed items list newest-first by the entry's own publish time (NULLs last).
-        where, params = "WHERE lane = 'feed' AND feed_id = ? AND read_state != 'archived'", (feed_id,)
+        # No feed given → every followed feed, merged into one stream; otherwise
+        # the merged stream of just the chosen feeds.
+        ids = list(dict.fromkeys([*(feed_ids or []), *([feed_id] if feed_id is not None else [])]))
+        if not ids:
+            where, params = "WHERE lane = 'feed' AND read_state != 'archived'", ()
+        else:
+            marks = ",".join("?" * len(ids))
+            where, params = f"WHERE lane = 'feed' AND feed_id IN ({marks}) AND read_state != 'archived'", tuple(ids)
         order = "ORDER BY (published_at IS NULL), published_at DESC, id DESC"
     elif view == "unread":
         where, params = "WHERE lane = 'saved' AND read_state = 'unread'", ()
@@ -145,9 +158,61 @@ def unread_count(conn: sqlite3.Connection) -> int:
 
 
 # ------------------------------------------------------------ read state ----
-def set_read_state(conn: sqlite3.Connection, item_id: int, state: str) -> bool:
-    cur = conn.execute("UPDATE items SET read_state = ? WHERE id = ?", (state, item_id))
+# ------------------------------------------------------------------- log ----
+def log_item(conn: sqlite3.Connection, item_id: int, note: str | None) -> bool:
+    """Add to the reading log (keeps the first logged date; replaces the note)."""
+    cur = conn.execute(
+        "UPDATE items SET logged_at = COALESCE(logged_at, datetime('now')), log_note = ?, "
+        "read_state = CASE WHEN read_state = 'archived' THEN 'read' ELSE read_state END WHERE id = ?",
+        (note.strip() if note and note.strip() else None, item_id),
+    )
     return cur.rowcount > 0
+
+
+def unlog_item(conn: sqlite3.Connection, item_id: int) -> bool:
+    cur = conn.execute("UPDATE items SET logged_at = NULL, log_note = NULL WHERE id = ?", (item_id,))
+    return cur.rowcount > 0
+
+
+def list_log(conn: sqlite3.Connection) -> list[dict]:
+    """Logged items, newest first, with their topics and highlight count."""
+    rows = conn.execute(
+        f"SELECT {_LIST_COLS}, (SELECT COUNT(*) FROM highlights h WHERE h.item_id = items.id) AS highlight_count "
+        "FROM items WHERE logged_at IS NOT NULL ORDER BY logged_at DESC, id DESC"
+    ).fetchall()
+    out = []
+    for r in rows:
+        item = _item_dict(r)
+        item["topics"] = [
+            t["name"]
+            for t in conn.execute(
+                "SELECT t.name FROM topics t JOIN item_topics it ON it.topic_id = t.id WHERE it.item_id = ? ORDER BY t.name",
+                (item["id"],),
+            )
+        ]
+        out.append(item)
+    return out
+
+
+# Lanes whose reading goes into your history (X posts are skimmed, not read).
+LOGGED_LANES = ("saved", "feed")
+
+
+def set_read_state(conn: sqlite3.Connection, item_id: int, state: str) -> bool:
+    """Reading a blog post or saved article logs it in your history (first
+    read date wins); marking it unread takes it back out."""
+    cur = conn.execute("UPDATE items SET read_state = ? WHERE id = ?", (state, item_id))
+    if cur.rowcount == 0:
+        return False
+    lanes = ",".join("?" * len(LOGGED_LANES))
+    if state == "read":
+        conn.execute(
+            f"UPDATE items SET logged_at = COALESCE(logged_at, datetime('now')) WHERE id = ? AND lane IN ({lanes})",
+            (item_id, *LOGGED_LANES),
+        )
+    elif state == "unread":
+        conn.execute("UPDATE items SET logged_at = NULL, log_note = NULL WHERE id = ?", (item_id,))
+    return True
 
 
 # ------------------------------------------------------------------ jobs ----
@@ -290,8 +355,12 @@ def list_feeds(conn: sqlite3.Connection) -> list[dict]:
 def delete_feed(conn: sqlite3.Connection, feed_id: int) -> bool:
     if conn.execute("SELECT 1 FROM feeds WHERE id = ?", (feed_id,)).fetchone() is None:
         return False
-    # Drop the feed's streamed items; anything promoted to Saved survives.
-    conn.execute("DELETE FROM items WHERE feed_id = ? AND lane = 'feed'", (feed_id,))
+    # Drop the feed's streamed items; anything saved, logged or highlighted survives.
+    conn.execute(
+        "DELETE FROM items WHERE feed_id = ? AND lane = 'feed' AND logged_at IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM highlights h WHERE h.item_id = items.id)",
+        (feed_id,),
+    )
     # Release the FK on surviving (saved) items before removing the feed.
     conn.execute("UPDATE items SET feed_id = NULL WHERE feed_id = ?", (feed_id,))
     conn.execute("DELETE FROM feeds WHERE id = ?", (feed_id,))
