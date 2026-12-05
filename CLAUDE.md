@@ -63,7 +63,36 @@ docker compose build && docker compose up -d     # one container, /data volume, 
 
 ## Deploy target
 
-Runs at **https://trove-app.exe.xyz** (exe.dev VM `trove-app`, private — gated by exe.dev auth; never `share set-public`). Deploy = rsync the tree to `~/trove` on the VM, then `docker compose up -d --build`, then `ssh exe.dev share port trove-app 8000`. The Anthropic API key lives in `~/trove/.env` on the VM (not committed). SQLite persists on the `trove-data` volume. See the memory notes and the plan file for the exact flow; a change isn't "done" until it's validated on the live host.
+Runs at **https://trove-app.exe.xyz** (exe.dev VM `trove-app`, private, gated by exe.dev auth; never `share set-public`). One Docker container in `~/trove` on the VM (`trove-trove-1`, port 8000, already exposed by exe.dev's share port setting). The Anthropic API key lives in `~/trove/.env` on the VM (not committed). SQLite persists on the `trove-data` volume. Michael uses this host day to day, and a change isn't done until it's validated there.
+
+**Deploying is your job, not Michael's.** At the deploy stage (in Agent Works, when your branch gets the repo's deploy slot), deploy your branch yourself, run the checks, and confirm it landed. Never offer to deploy, ask whether to, or ask Michael to run it.
+
+**Which changes need it:**
+
+- **Deploy:** anything that runs in the container: `backend/` (except tests), `frontend/` (except tests), `Dockerfile`, `docker-compose.yml`, `.dockerignore`.
+- **No deploy:** changes only to `CLAUDE.md`, `README.md`, `LICENSE`, `docs/`, or tests.
+
+**Steps**, from your worktree:
+
+```bash
+uv run --directory backend --extra dev pytest
+npm --prefix frontend ci
+npm --prefix frontend test
+npm --prefix frontend run build
+./scripts/deploy.sh
+```
+
+`./scripts/deploy.sh` refuses a dirty tree or a branch behind `origin/main` (it rsyncs the working tree, so either would put unreviewed edits live or roll back merged work: rebase first). It then backs up the live database to `~/backups/` on the VM, rsyncs the tree (keeping the VM's `.env` and data), rebuilds and restarts the container, and waits for `/api/health` inside the VM. It ends with `==> Deployed <sha>: https://trove-app.exe.xyz`; a non-zero exit is a failed deploy. One-time data changes go in `db.DATA_MIGRATIONS` (tracked by `PRAGMA user_version`) and run when the container starts.
+
+**Confirm it landed:**
+
+```bash
+ssh trove-app.exe.xyz curl -fsS http://localhost:8000/api/health
+ssh trove-app.exe.xyz docker ps --filter name=trove-trove-1
+ssh trove-app.exe.xyz docker logs --tail 50 trove-trove-1
+```
+
+The health check must pass, the container must be up (recently restarted), and the logs must show no startup errors. Then exercise the change against the live API the same way, from inside the VM with curl on localhost:8000, and report the URL Michael should open for it. The public URL needs his exe.dev login, so you can't check it from here.
 
 ## Key environment variables
 
