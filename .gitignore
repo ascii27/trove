@@ -21,3 +21,6 @@ coverage/
 
 # Playwright MCP browser artifacts
 .playwright-mcp/
+
+# Created by `uv run` (CLAUDE.md checks); the project pins nothing with it.
+backend/uv.lock
