@@ -153,6 +153,16 @@ describe("App", () => {
     expect(await screen.findByText(/extracting the article/i)).toBeInTheDocument();
   });
 
+  it("orders the Saved tabs To read, Bookmarks, All", async () => {
+    mockApi.list.mockResolvedValue({ items: [], unread_count: 0 });
+    await openSaved();
+    await screen.findByText(/all caught up/i);
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent ?? "");
+    const order = ["To read", "Bookmarks", "All"].map((l) => tabs.findIndex((t) => t.startsWith(l)));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+  });
+
   it("opens the Bookmarks view without hitting the item-list endpoint", async () => {
     mockApi.list.mockResolvedValue({ items: [], unread_count: 0 });
     mockApi.bookmarks.mockResolvedValue({ bookmarks: [bookmark({ id: 3, title: "ripgrep" })] });

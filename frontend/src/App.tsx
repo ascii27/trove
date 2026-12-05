@@ -943,8 +943,8 @@ export default function App() {
           onChange={(k) => (k === "bookmarks" ? onSelectBookmarks() : go(k))}
           tabs={[
             { key: "unread", label: "To read", count: unreadCount },
-            { key: "all", label: "All", count: savedTotal },
             { key: "bookmarks", label: "Bookmarks" },
+            { key: "all", label: "All", count: savedTotal },
           ]}
         />
         {view === "bookmarks" ? (
