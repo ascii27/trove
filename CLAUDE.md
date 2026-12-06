@@ -90,9 +90,10 @@ npm --prefix frontend run build
 ssh trove-app.exe.xyz curl -fsS http://localhost:8000/api/health
 ssh trove-app.exe.xyz docker ps --filter name=trove-trove-1
 ssh trove-app.exe.xyz docker logs --tail 50 trove-trove-1
+ssh trove-app.exe.xyz 'docker system df; du -sh ~/backups; df -h /'
 ```
 
-The health check must pass, the container must be up (recently restarted), and the logs must show no startup errors. Then exercise the change against the live API the same way, from inside the VM with curl on localhost:8000, and report the URL Michael should open for it. The public URL needs his exe.dev login, so you can't check it from here.
+The health check must pass, the container must be up (recently restarted), and the logs must show no startup errors. Disk must stay small: Docker runs in the VM and builds on every deploy, so `deploy.sh` ends by pruning old images, capping the build cache at 1 GB and keeping the newest 10 backups (`KEEP_BACKUPS`). After a deploy, build cache must be at most ~1 GB, there must be one `trove-trove` image, and `/` should be about 5–6 GB used. More than that means the prune step failed or was skipped (it only warns): run `docker image prune -f; docker builder prune -af --max-used-space 1gb` on the VM and find out why. Unpruned, the cache reached 5 GB and the disk 11 GB. Then exercise the change against the live API the same way, from inside the VM with curl on localhost:8000, and report the URL Michael should open for it. The public URL needs his exe.dev login, so you can't check it from here.
 
 ## Key environment variables
 
