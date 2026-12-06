@@ -10,13 +10,16 @@
 #      ~/backups/ on the VM;
 #   3. rsyncs the tree to ~/trove, keeping the VM's .env (the API key) and its data;
 #   4. rebuilds and restarts the container, then waits for /api/health from inside the VM
-#      (the public URL is behind exe.dev auth, so it can't be checked from here).
+#      (the public URL is behind exe.dev auth, so it can't be checked from here);
+#   5. prunes old images, caps the Docker build cache at 1 GB (it grew to 5 GB unpruned)
+#      and keeps the newest KEEP_BACKUPS database backups.
 # Requires SSH to trove-app.exe.xyz. A non-zero exit is a failed deploy.
 set -euo pipefail
 
 VM=trove-app.exe.xyz
 APP_DIR=trove
 CONTAINER=trove-trove-1
+KEEP_BACKUPS=10
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
@@ -66,6 +69,8 @@ ssh "$VM" "cd $APP_DIR && docker compose up -d --build"
 echo "==> Waiting for /api/health"
 for _ in $(seq 1 30); do
   if ssh "$VM" "curl -fsS http://localhost:8000/api/health" >/dev/null 2>&1; then
+    echo "==> Pruning old images, build cache (keeps 1 GB) and backups (keeps the newest $KEEP_BACKUPS)"
+    ssh "$VM" "docker image prune -f >/dev/null; docker builder prune -af --max-used-space 1gb >/dev/null; ls -1t ~/backups/trove-*.db 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f" || echo "   warning: prune failed; the deploy itself succeeded"
     echo "==> Deployed $HEAD_SHA: https://trove-app.exe.xyz"
     exit 0
   fi
