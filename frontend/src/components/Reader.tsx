@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { offsetsOf, paintHighlights } from "../highlights";
-import { renderMarkdown } from "../render";
+import { hasImages, renderMarkdown } from "../render";
 import type { Collection, ItemFull } from "../types";
 import { SaveButton, type SaveChoice } from "./SaveButton";
 
@@ -15,6 +15,17 @@ interface Props {
   onSave: (id: number, choice: SaveChoice) => Promise<void>;
   onAddHighlight: (itemId: number, sel: { quote: string; start: number; end: number }) => void;
   onRemoveHighlight: (hid: number) => void;
+}
+
+/** The article's picture (feed media / og:image) when the text carries none. */
+function LeadImage({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <figure className="lead-image">
+      <img src={src} alt="" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+    </figure>
+  );
 }
 
 // Keep floating popovers clear of the sticky mobile back-bar.
@@ -123,6 +134,19 @@ export function Reader({
     if (root) paintHighlights(root, item?.highlights ?? []);
   }, [item?.id, item?.content_text, highlightsKey]);
 
+  // Hide article pictures that fail to load rather than showing a broken icon.
+  // ('error' doesn't bubble, so listen in the capture phase.)
+  useEffect(() => {
+    const root = proseRef.current;
+    if (!root) return;
+    const onError = (e: Event) => {
+      const img = e.target as HTMLElement;
+      if (img.tagName === "IMG") img.style.display = "none";
+    };
+    root.addEventListener("error", onError, true);
+    return () => root.removeEventListener("error", onError, true);
+  }, [item?.id, item?.content_text]);
+
   // Capture a text selection inside the article → offer to save it.
   useEffect(() => {
     const root = proseRef.current;
@@ -226,6 +250,7 @@ export function Reader({
               .
             </div>
           )}
+          {item.image_url && !hasImages(item.content_text) && <LeadImage key={item.image_url} src={item.image_url} />}
           {item.content_text && (
             <div
               ref={proseRef}

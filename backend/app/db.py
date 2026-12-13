@@ -273,8 +273,16 @@ def _backfill_eva_changes(conn: sqlite3.Connection) -> None:
     )
 
 
+def _backfill_images(conn: sqlite3.Connection) -> None:
+    """Articles used to be extracted without their pictures: re-fetch the live
+    ones in the background to pick them up (the worker runs these last)."""
+    from . import store  # store imports db's siblings; keep the import local
+
+    store.enqueue_image_backfill(conn)
+
+
 # One-time data changes, run in order; PRAGMA user_version records how many ran.
-DATA_MIGRATIONS = [_backfill_reading_log, _backfill_eva_changes]
+DATA_MIGRATIONS = [_backfill_reading_log, _backfill_eva_changes, _backfill_images]
 
 
 def _run_data_migrations(conn: sqlite3.Connection) -> None:

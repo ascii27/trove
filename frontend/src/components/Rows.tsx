@@ -36,6 +36,16 @@ export function groupByDay<T>(items: T[], when: (i: T) => string | null | undefi
   return out;
 }
 
+/** A list thumbnail that quietly disappears if the picture won't load. */
+export function Thumb({ src, className = "row-thumb" }: { src?: string | null; className?: string }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!src || failed === src) return null;
+  return (
+    <img className={className} src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+      onError={() => setFailed(src)} />
+  );
+}
+
 function snippet(i: ItemSummary): ReactNode {
   if (i.extraction_status === "failed") return <span className="row-snippet failed">Couldn't extract this page. Open it to retry.</span>;
   if (i.extraction_status === "pending" || i.extraction_status === "extracting")
@@ -75,6 +85,7 @@ export function Rows({ items, selectedId, onOpen, onDelete, deleteLabel = "Delet
             {i.reading_minutes ? <span>{i.reading_minutes} min</span> : null}
           </span>
         </span>
+        <Thumb src={i.image_url} />
       </button>
       {onDelete && (
         <div className="row-actions">

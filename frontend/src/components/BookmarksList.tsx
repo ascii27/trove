@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { bookmarkPending, type Bookmark } from "../types";
+import { Thumb } from "./Rows";
 
 interface Props {
   bookmarks: Bookmark[];
@@ -80,6 +81,7 @@ function BookmarkCard({ bm, onDelete, onAddTag, onRemoveTag }: {
             )}
           </div>
         </div>
+        <Thumb src={bm.image_url} className="row-thumb bm-thumb" />
       </div>
       <div className="row-actions">
         {confirm ? (

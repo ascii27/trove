@@ -58,6 +58,15 @@ def process_job(
                     enriched = None
             store.apply_bookmark(conn, job["item_id"], meta, enriched)
             store.complete_job(conn, job["id"])
+        elif job["kind"] == "images":
+            item = conn.execute(
+                "SELECT original_url, lane FROM items WHERE id = ?", (job["item_id"],)
+            ).fetchone()
+            if item["lane"] == "bookmark":
+                store.apply_images(conn, job["item_id"], image=fetch_metadata(item["original_url"]).image)
+            else:
+                store.apply_images(conn, job["item_id"], content=fetch_and_extract(item["original_url"]))
+            store.complete_job(conn, job["id"])
         else:  # pragma: no cover - unknown kind
             store.fail_job(conn, job, f"Unknown job kind: {job['kind']}")
         conn.commit()
