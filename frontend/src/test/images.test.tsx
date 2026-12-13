@@ -14,10 +14,12 @@ const readerProps = {
 describe("pictures", () => {
   it("shows a thumbnail in the list and hides it if it fails to load", () => {
     const { container } = render(<Rows items={[summary({ image_url: "https://ex.com/a.jpg" })]} onOpen={vi.fn()} />);
-    const img = container.querySelector("img.row-thumb")!;
+    const img = container.querySelector(".row-thumb img")!;
     expect(img).toHaveAttribute("src", "https://ex.com/a.jpg");
+    // Sits before the text, on the left.
+    expect(img.closest(".row-open")!.children[1]).toHaveClass("row-thumb");
     fireEvent.error(img);
-    expect(container.querySelector("img.row-thumb")).toBeNull();
+    expect(container.querySelector(".row-thumb")).toBeNull();
   });
 
   it("shows no thumbnail when the item has no picture", () => {
@@ -29,7 +31,7 @@ describe("pictures", () => {
     const { container } = render(
       <BookmarksList bookmarks={[bookmark({ image_url: "https://ex.com/b.jpg" })]} loaded onDelete={vi.fn()} onAddTag={vi.fn()} onRemoveTag={vi.fn()} />
     );
-    expect(container.querySelector("img.bm-thumb")).toHaveAttribute("src", "https://ex.com/b.jpg");
+    expect(container.querySelector(".bm-thumb img")).toHaveAttribute("src", "https://ex.com/b.jpg");
   });
 
   it("renders article pictures lazily without a referrer", () => {

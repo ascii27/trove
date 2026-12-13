@@ -3089,40 +3089,51 @@ body,
 }
 
 /* ---- pictures (list thumbnails, reader lead image) ---- */
+/* Thumbnail sits left of the text and stretches to the row's height. */
 .rows .row-open:has(.row-thumb) {
-  grid-template-columns: 8px 1fr 76px;
+  grid-template-columns: 8px 96px 1fr;
 }
 .rows .log-entry .row-open:has(.row-thumb),
 .rows .row-open:not(:has(.row-mark)):has(.row-thumb) {
-  grid-template-columns: 1fr 76px;
+  grid-template-columns: 96px 1fr;
 }
 .row-thumb {
-  width: 76px;
-  height: 76px;
-  object-fit: cover;
+  position: relative;
+  display: block;
+  width: 96px;
+  min-height: 64px;
+  align-self: stretch;
+  overflow: hidden;
   border-radius: var(--radius-md);
   background: var(--line-soft);
-  align-self: start;
+}
+.row-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .bm-thumb {
   flex: none;
-  width: 64px;
-  height: 64px;
+  width: 80px;
 }
 .row.read .row-thumb {
   opacity: 0.7;
 }
 @media (max-width: 420px) {
   .rows .row-open:has(.row-thumb) {
-    grid-template-columns: 8px 1fr 60px;
+    grid-template-columns: 8px 72px 1fr;
   }
   .rows .log-entry .row-open:has(.row-thumb),
   .rows .row-open:not(:has(.row-mark)):has(.row-thumb) {
-    grid-template-columns: 1fr 60px;
+    grid-template-columns: 72px 1fr;
   }
   .row-thumb {
-    width: 60px;
-    height: 60px;
+    width: 72px;
+  }
+  .bm-thumb {
+    width: 64px;
   }
 }
 .lead-image {

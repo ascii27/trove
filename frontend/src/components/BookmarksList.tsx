@@ -38,6 +38,7 @@ function BookmarkCard({ bm, onDelete, onAddTag, onRemoveTag }: {
   return (
     <div className="row bm-card">
       <div className="bm-main">
+        <Thumb src={bm.image_url} className="row-thumb bm-thumb" />
         <Favicon bm={bm} />
         <div className="bm-body">
           <a className="bm-title" href={bm.original_url} target="_blank" rel="noopener noreferrer">
@@ -81,7 +82,6 @@ function BookmarkCard({ bm, onDelete, onAddTag, onRemoveTag }: {
             )}
           </div>
         </div>
-        <Thumb src={bm.image_url} className="row-thumb bm-thumb" />
       </div>
       <div className="row-actions">
         {confirm ? (

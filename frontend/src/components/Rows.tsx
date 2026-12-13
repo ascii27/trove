@@ -40,9 +40,12 @@ export function groupByDay<T>(items: T[], when: (i: T) => string | null | undefi
 export function Thumb({ src, className = "row-thumb" }: { src?: string | null; className?: string }) {
   const [failed, setFailed] = useState<string | null>(null);
   if (!src || failed === src) return null;
+  // The wrapper stretches to the row's height; the picture fills it.
   return (
-    <img className={className} src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
-      onError={() => setFailed(src)} />
+    <span className={className} aria-hidden="true">
+      <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+        onError={() => setFailed(src)} />
+    </span>
   );
 }
 
@@ -77,6 +80,7 @@ export function Rows({ items, selectedId, onOpen, onDelete, deleteLabel = "Delet
     <li key={i.id} className={`row ${i.read_state === "read" ? "read" : ""} ${selectedId === i.id ? "selected" : ""}`}>
       <button className="row-open" onClick={() => onOpen(i.id)} aria-label={i.title ?? "Untitled item"}>
         <span className="row-mark" aria-hidden="true" />
+        <Thumb src={i.image_url} />
         <span className="row-main">
           {showSource && i.source && <span className="row-kicker">{i.source}</span>}
           <span className="row-title">{i.title ?? i.original_url}</span>
@@ -85,7 +89,6 @@ export function Rows({ items, selectedId, onOpen, onDelete, deleteLabel = "Delet
             {i.reading_minutes ? <span>{i.reading_minutes} min</span> : null}
           </span>
         </span>
-        <Thumb src={i.image_url} />
       </button>
       {onDelete && (
         <div className="row-actions">
