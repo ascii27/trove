@@ -84,6 +84,7 @@ export interface Bookmark {
   date_saved: string;
   publish_date: string | null;
   favicon_url: string | null;
+  image_url?: string | null;
   summary: string | null;
   topics: string[];
   extraction_status: ExtractionStatus;

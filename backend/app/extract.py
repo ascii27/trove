@@ -38,6 +38,30 @@ class Extracted:
     extra: dict = field(default_factory=dict)
 
 
+# Markdown image: ![alt](src) or ![alt](src "title").
+_IMAGE_MD = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+# Tracking pixels, spacers and icons: not pictures worth showing.
+_JUNK_IMAGE = re.compile(r"(pixel|spacer|1x1|tracking|beacon|feeds\.feedburner|gravatar|emoji)", re.I)
+
+
+def _usable_image(src: str) -> bool:
+    return src.startswith(("http://", "https://")) and not src.lower().split("?")[0].endswith(".svg") \
+        and not _JUNK_IMAGE.search(src)
+
+
+def _clean_images(md: str) -> str:
+    """Keep real pictures (absolute http(s) URLs), drop data: URIs, pixels and icons."""
+    return _IMAGE_MD.sub(lambda m: m.group(0) if _usable_image(m.group(2)) else "", md)
+
+
+def first_image(md: str | None) -> str | None:
+    """The first picture in extracted Markdown, or None."""
+    for m in _IMAGE_MD.finditer(md or ""):
+        if _usable_image(m.group(2)):
+            return m.group(2)
+    return None
+
+
 def _reading_minutes(word_count: int) -> int:
     return max(1, math.ceil(word_count / 200)) if word_count else 0
 
@@ -52,10 +76,12 @@ def extract_from_html(html: str, url: str) -> Extracted:
         output_format="markdown",
         include_links=True,
         include_formatting=True,
+        include_images=True,
         favor_recall=True,
     )
     if not content or not content.strip():
         return Extracted(status="failed", error="No article content found")
+    content = _clean_images(content)
 
     meta = trafilatura.extract_metadata(html, default_url=url)
     title = getattr(meta, "title", None) if meta else None
@@ -63,8 +89,10 @@ def extract_from_html(html: str, url: str) -> Extracted:
     source = (getattr(meta, "sitename", None) or getattr(meta, "hostname", None)) if meta else None
     publish_date = getattr(meta, "date", None) if meta else None
     image = getattr(meta, "image", None) if meta else None
+    if not (image and image.startswith("http")):
+        image = first_image(content)
 
-    word_count = len(content.split())
+    word_count = len(_IMAGE_MD.sub(" ", content).split())
     status = "partial" if word_count < _PARTIAL_WORD_THRESHOLD else "extracted"
 
     return Extracted(
@@ -124,6 +152,7 @@ class BookmarkMeta:
     publish_date: str | None = None
     description: str | None = None   # meta/OG description
     favicon_url: str | None = None
+    image: str | None = None         # og:image, else the article's first picture
     body_text: str | None = None
     error: str | None = None
 
@@ -149,6 +178,10 @@ def metadata_from_html(html: str, url: str) -> BookmarkMeta:
     publish_date = getattr(meta, "date", None) if meta else None
     description = getattr(meta, "description", None) if meta else None
     body = trafilatura.extract(html, url=url, output_format="markdown", favor_recall=True)
+    image = getattr(meta, "image", None) if meta else None
+    if not (image and image.startswith("http")):
+        pics = trafilatura.extract(html, url=url, output_format="markdown", include_images=True, favor_recall=True)
+        image = first_image(pics)
     return BookmarkMeta(
         status="extracted",
         title=title,
@@ -156,6 +189,7 @@ def metadata_from_html(html: str, url: str) -> BookmarkMeta:
         publish_date=publish_date,
         description=description,
         favicon_url=_favicon_url(html, url),
+        image=image,
         body_text=(body or None),
     )
 

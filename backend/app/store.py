@@ -224,9 +224,10 @@ def enqueue_job(conn: sqlite3.Connection, item_id: int, kind: str) -> int:
 
 
 def claim_next_job(conn: sqlite3.Connection) -> sqlite3.Row | None:
-    """Atomically claim the oldest pending job, marking it running + bumping attempts."""
+    """Atomically claim the oldest pending job, marking it running + bumping attempts.
+    Background 'images' backfill jobs wait behind everything else."""
     row = conn.execute(
-        "SELECT * FROM jobs WHERE status = 'pending' ORDER BY id LIMIT 1"
+        "SELECT * FROM jobs WHERE status = 'pending' ORDER BY (kind = 'images'), id LIMIT 1"
     ).fetchone()
     if row is None:
         return None
@@ -319,6 +320,38 @@ def apply_extraction(conn: sqlite3.Connection, item_id: int, result: Extracted) 
         conn.execute("UPDATE items SET image_url = COALESCE(image_url, ?) WHERE id = ?", (result.image, item_id))
     if result.status in ("extracted", "partial") and not _enrichment_deferred(conn, item_id):
         enqueue_job(conn, item_id, "enrich")
+
+
+def apply_images(conn: sqlite3.Connection, item_id: int, *, content: Extracted | None = None,
+                 image: str | None = None) -> None:
+    """Backfill pictures onto an item extracted before Trove kept them. Only
+    swaps in the new content when it actually carries pictures and the item has
+    no highlights (their offsets point into the old text); never re-enriches."""
+    if content is not None and content.status in ("extracted", "partial") and "![" in (content.content_text or ""):
+        conn.execute(
+            "UPDATE items SET content_text = ?, word_count = ?, reading_minutes = ? "
+            "WHERE id = ? AND NOT EXISTS (SELECT 1 FROM highlights WHERE item_id = ?)",
+            (content.content_text, content.word_count, content.reading_minutes, item_id, item_id),
+        )
+        image = image or content.image
+    if image:
+        conn.execute("UPDATE items SET image_url = COALESCE(image_url, ?) WHERE id = ?", (image, item_id))
+
+
+def enqueue_image_backfill(conn: sqlite3.Connection) -> int:
+    """Queue an 'images' job for every live article or bookmark extracted
+    without pictures (archived items and items with highlights are left alone)."""
+    rows = conn.execute(
+        "SELECT id FROM items WHERE read_state != 'archived' AND ("
+        "  (lane IN ('saved', 'feed') AND extraction_status IN ('extracted', 'partial') "
+        "   AND content_text NOT LIKE '%![%' "
+        "   AND NOT EXISTS (SELECT 1 FROM highlights h WHERE h.item_id = items.id))"
+        "  OR (lane = 'bookmark' AND image_url IS NULL AND extraction_status = 'extracted')"
+        ") ORDER BY date_saved DESC, id DESC"
+    ).fetchall()
+    for r in rows:
+        enqueue_job(conn, r["id"], "images")
+    return len(rows)
 
 
 # ------------------------------------------------------------------ feeds ----
@@ -587,7 +620,7 @@ def delete_highlight(conn: sqlite3.Connection, hid: int) -> bool:
 # -------------------------------------------------------------- bookmarks ----
 _BOOKMARK_COLS = (
     "id, lane, title, source, original_url, date_saved, publish_date, favicon_url, "
-    "summary, extraction_status, enrichment_status"
+    "summary, extraction_status, enrichment_status, image_url"
 )
 
 
@@ -619,6 +652,8 @@ def apply_bookmark(
             item_id,
         ),
     )
+    if meta.image:
+        conn.execute("UPDATE items SET image_url = COALESCE(image_url, ?) WHERE id = ?", (meta.image, item_id))
     if enriched:
         topics_mod.set_item_topics(conn, item_id, enriched.topics)
 

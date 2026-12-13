@@ -105,9 +105,12 @@ def test_classify_parses_and_folds_case():
 
 
 def test_age_posts_spares_tagged_and_highlighted(conn):
+    from datetime import datetime, timedelta, timezone
+
     acct = _account(conn)
     old = "2020-01-01T00:00:00"
-    poll_x_account(conn, acct, FakeSource([_post("1", "a", when=old), _post("2", "b", when=old), _post("3", "c", when=old), _post("4", "d")]))
+    recent = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    poll_x_account(conn, acct, FakeSource([_post("1", "a", when=old), _post("2", "b", when=old), _post("3", "c", when=old), _post("4", "d", when=recent)]))
     by = {p["title"]: p["id"] for p in xstore.list_posts(conn)}
     from app import store
 
