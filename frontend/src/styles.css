@@ -2641,6 +2641,47 @@ body,
 .main .np-toolbar {
   position: static;
 }
+/* The paper's footer sits at the foot of the page: the screen fills at least
+   the viewport and the footer takes the slack, so it never floats above empty
+   space (a short edition, or the stacked paper + shell bottom padding). */
+.app.tab-today .main {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-bottom: calc(var(--tabbar-h) + 2px + env(safe-area-inset-bottom)); /* clear the tab bar + its rule */
+}
+.app.tab-today .main-body {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.app.tab-today .main .np {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.app.tab-today .np-paper {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding-bottom: 0;
+}
+.app.tab-today .np-paper::after {
+  content: "";
+  flex: 1 0 0; /* the slack, placed just above the footer */
+}
+.app.tab-today .np-footer {
+  order: 1;
+  padding-bottom: var(--space-4);
+}
+@media (min-width: 1024px) {
+  .app.tab-today .main {
+    padding-bottom: 0;
+  }
+}
 .main .x-stream .list-head {
   padding-left: var(--gutter);
   padding-right: var(--gutter);

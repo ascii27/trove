@@ -67,6 +67,15 @@ describe("Newspaper", () => {
     expect(document.querySelectorAll("img")).toHaveLength(2);
   });
 
+  it("ends the paper with its footer, which the stylesheet pins to the foot of the page", () => {
+    renderIt();
+    const footer = screen.getByRole("contentinfo");
+    expect(footer).toHaveClass("np-footer");
+    // styles.css puts the slack (.np-paper::after) just above the footer, so it must be the last child.
+    expect(footer.parentElement).toHaveClass("np-paper");
+    expect(footer.parentElement?.lastElementChild).toBe(footer);
+  });
+
   it("opens a story through the app instead of navigating away", async () => {
     const p = renderIt();
     await userEvent.click(screen.getByRole("link", { name: "Second AI story" }));
