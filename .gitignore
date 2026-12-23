@@ -24,3 +24,4 @@ coverage/
 
 # Created by `uv run` (CLAUDE.md checks); the project pins nothing with it.
 backend/uv.lock
+.coverage

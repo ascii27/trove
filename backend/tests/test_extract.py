@@ -1,5 +1,4 @@
 import httpx
-import pytest
 
 from app import extract
 

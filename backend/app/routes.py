@@ -91,7 +91,7 @@ def capture(body: CaptureBody) -> dict:
             return {"item": dict(existing), "duplicate": True}
         lane = "bookmark" if body.kind == "bookmark" else "saved"
         job_kind = "bookmark" if body.kind == "bookmark" else "extract"
-        item_id = store.create_item(conn, canon, url, lane=lane, job_kind=job_kind)
+        store.create_item(conn, canon, url, lane=lane, job_kind=job_kind)
         item = store.get_item_by_url(conn, canon)
         return {"item": dict(item), "duplicate": False}
 
