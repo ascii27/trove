@@ -1,3 +1,5 @@
+import pytest
+
 from app import feedfetch
 
 RSS = """<?xml version="1.0"?>
@@ -61,8 +63,5 @@ def test_resolve_feed_raises_when_none_found():
     def fetch(url):
         return "<html><body>no feed here</body></html>"
 
-    try:
+    with pytest.raises(feedfetch.FeedError):
         feedfetch.resolve_feed("https://example.com", fetcher=fetch)
-        assert False, "expected FeedError"
-    except feedfetch.FeedError:
-        pass

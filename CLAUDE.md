@@ -43,6 +43,7 @@ Backend (from `backend/`, needs the venv):
 ```bash
 uv venv --python 3.11 .venv && uv pip install -e ".[dev]"   # first-time setup
 .venv/bin/pytest                    # run all backend tests
+uvx ruff@0.17.8 check .             # lint (CI blocks on it)
 .venv/bin/pytest tests/test_worker.py::test_enrich_job_stores_metadata   # single test
 # run locally (serves API; set TROVE_STATIC_DIR to serve the built SPA too):
 TROVE_DB_PATH=/tmp/trove.db .venv/bin/uvicorn app.main:app --port 8000
@@ -52,6 +53,7 @@ Frontend (from `frontend/`):
 ```bash
 npm install
 npm test            # Vitest + React Testing Library
+npm run lint        # oxlint (CI blocks on it)
 npm run build       # tsc typecheck + Vite build → dist/  (served by FastAPI in prod)
 npm run dev         # Vite dev server (proxies /api to localhost:8000)
 ```

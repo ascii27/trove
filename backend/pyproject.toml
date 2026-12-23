@@ -28,5 +28,10 @@ dev = [
 testpaths = ["tests"]
 asyncio_mode = "auto"
 
+[tool.ruff.lint]
+# Real mistakes only: syntax errors, pyflakes and bugbear, no style rules.
+select = ["E9", "F", "B"]
+ignore = ["B008", "B904", "B905"]  # B008: FastAPI's Depends() defaults are the normal pattern
+
 [tool.setuptools.packages.find]
 include = ["app*"]
